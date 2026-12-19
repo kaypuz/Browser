@@ -131,13 +131,7 @@ macOS'ta Ctrl yerine Cmd de çalışır.
 
 ## İndirme
 
-Her `git push` sonrası GitHub Actions üç sistem için de derler. Deponun **Actions** sekmesinde son
-çalışmayı açıp `hafif-Windows`, `hafif-macOS` veya `hafif-Linux` dosyasını indirebilirsin.
-
-- **Windows:** Windows 11'de WebView2 hazır gelir. Windows 10'da yoksa
-  [Microsoft'un sayfasından](https://developer.microsoft.com/microsoft-edge/webview2/) "Evergreen Runtime" kur.
-- **Linux:** `sudo apt install libwebkit2gtk-4.1-0 libssl3` (Ubuntu/Debian) veya dağıtımının WebKitGTK 4.1 paketi.
-- **macOS:** Ek bir şey gerekmez. İmzasız olduğu için ilk açılışta sağ tık → Aç demen gerekir.
+Hazır derlenmiş sürümler için en alttaki **[Hafif'i indir](#hafifi-indir)** bölümüne bak.
 
 ## Kaynaktan derleme
 
@@ -186,3 +180,25 @@ src/
   ui/chrome.html sekme çubuğu, adres ve yer imleri çubuğu; ayarlar, yer imleri, geçmiş sayfaları
   ui/content.js  sayfalara eklenen kısayol ve koyu mod betiği
 ```
+
+## Hafif'i indir
+
+Her zaman en son sürümü indirir:
+
+| Sistem | İndir | Ne gerekir? |
+|---|---|---|
+| **Windows** 10 / 11 (64 bit) | [hafif-windows.zip](https://github.com/kaypuz/Browser/releases/latest/download/hafif-windows.zip) | Windows 11'de hiçbir şey. Windows 10'da WebView2 yoksa [Microsoft'un sayfasından](https://developer.microsoft.com/microsoft-edge/webview2/) "Evergreen Runtime" kur. |
+| **macOS** (Apple çipli: M1 ve sonrası) | [hafif-macos.tar.gz](https://github.com/kaypuz/Browser/releases/latest/download/hafif-macos.tar.gz) | Ek bir şey gerekmez. |
+| **Linux** (64 bit) | [hafif-linux.tar.gz](https://github.com/kaypuz/Browser/releases/latest/download/hafif-linux.tar.gz) | `sudo apt install libwebkit2gtk-4.1-0 libssl3` (Ubuntu/Debian) veya dağıtımının WebKitGTK 4.1 paketi. |
+
+**Nasıl açılır?**
+
+- **Windows:** Zip dosyasına sağ tıkla → "Tümünü ayıkla", sonra `hafif.exe`'ye çift tıkla.
+  İmzasız olduğu için Windows "Bilgisayarınız korundu" diyebilir: "Ek bilgi" → "Yine de çalıştır".
+- **macOS:** Dosyaya çift tıklayınca `hafif` çıkar. İmzasız olduğu için ilk açılışta
+  `hafif`'e sağ tıkla → "Aç" → "Aç" de. Bir kez yapman yeterli.
+- **Linux:** `tar -xzf hafif-linux.tar.gz && ./hafif`
+
+Eski sürümler ve değişiklikler: [Sürümler sayfası](https://github.com/kaypuz/Browser/releases).
+Geliştirme sırasındaki en yeni (denenmemiş olabilir) derlemeler deponun **Actions** sekmesinde
+durur; oradan indirmek için GitHub hesabıyla giriş yapmak gerekir.

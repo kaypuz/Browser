@@ -2,11 +2,15 @@ name: Derle
 
 on:
   push:
+    branches: ['**']
+    # "v0.2.0" gibi bir etiket gönderilince derlenen dosyalar Releases sayfasına da yüklenir.
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  # Etiket gönderilince Releases sayfasına dosya yükleyebilmek için.
+  contents: write
 
 jobs:
   build:
@@ -19,12 +23,15 @@ jobs:
           - name: Windows
             os: windows-latest
             binary: hafif.exe
+            archive: hafif-windows.zip
           - name: macOS
             os: macos-latest
             binary: hafif
+            archive: hafif-macos.tar.gz
           - name: Linux
             os: ubuntu-24.04
             binary: hafif
+            archive: hafif-linux.tar.gz
     steps:
       - uses: actions/checkout@v7
 
@@ -45,3 +52,26 @@ jobs:
         with:
           name: hafif-${{ matrix.name }}
           path: target/release/${{ matrix.binary }}
+
+      - name: Paketle
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          cd target/release
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a "$GITHUB_WORKSPACE/${{ matrix.archive }}" hafif.exe
+          else
+            tar -czf "$GITHUB_WORKSPACE/${{ matrix.archive }}" hafif
+          fi
+
+      - name: Releases sayfasına yükle
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # Üç sistem aynı anda çalışır; sürümü ilk gelen oluşturur, diğerleri dosyasını ekler.
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Hafif $TAG" \
+            --notes "İndirme ve kurulum için README'deki \"Hafif'i indir\" bölümüne bak." 2>/dev/null || true
+          gh release upload "$TAG" "${{ matrix.archive }}" --repo "$GITHUB_REPOSITORY" --clobber
