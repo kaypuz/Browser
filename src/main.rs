@@ -1,8 +1,8 @@
 // Windows'ta sürüm derlemesinde arkada konsol penceresi açılmasın.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-mod adblock;
 mod address;
+mod adfilter;
 mod blocker;
 mod browser;
 mod config;

@@ -7,6 +7,8 @@ description = "Rust ile yazılmış, az RAM ve VRAM kullanan hafif bir web taray
 publish = false
 
 [dependencies]
+# Brave tarayıcısının reklam engelleme motoru (MPL-2.0). İçerik kurallarına dönüştürme Linux ve macOS için.
+adblock = { version = "=0.13.7", features = ["content-blocking"] }
 wry = "0.58.2"
 tao = "0.38.0"
 serde = { version = "1", features = ["derive"] }

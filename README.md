@@ -22,23 +22,32 @@ RAM'i düşürmez; Rust'ın katkısı kararlılık ve güvenliktir. Hafif'in tas
 
 ## Reklam engelleyici
 
-Reklam ve takipçi sunucularına giden istekler hiç yapılmaz. Bu, modern sitelerde en büyük RAM
-ve işlemci kazancını sağlar: reklam betikleri, reklam çerçeveleri ve izleme pikselleri hiç yüklenmez.
+Hafif, [Brave tarayıcısının açık kaynak reklam engelleme motorunu](https://github.com/brave/adblock-rust)
+(MPL-2.0) kullanır. Motor, uBlock Origin ve AdBlock gibi eklentilerin kullandığı filtre listelerinin
+tamamını anlar.
 
+- **İstekler hiç yapılmaz:** reklam ve takipçi sunucularına giden istekler, adresinde reklam
+  kalıbı olanlar (`/ads/banner…` gibi) ve reklam çerçeveleri yüklenmez. Bu, modern sitelerde en
+  büyük RAM ve işlemci kazancını sağlar.
+- **Boş kutular gizlenir:** reklamdan kalan alanlar ve sitenin kendi koyduğu reklam kutuları
+  (kozmetik filtreler) sayfada görünmez. Sonradan eklenen kutular da yakalanır.
 - Araç çubuğundaki **kalkan** düğmesi engelleyiciyi açıp kapatır; sayfa hemen yeniden yüklenir.
   Kalkan yeşilse açık, üstü çizgiliyse kapalıdır.
-- Liste [EasyList](https://easylist.to) projesinin reklam sunucusu listesi ve EasyPrivacy'nin takip
-  sunucusu listeleridir (~52 bin alan adı). İlk açılışta indirilir, haftada bir kendiliğinden güncellenir.
-  Ayarlar'daki "Listeyi şimdi güncelle" ile elle de güncellenebilir.
-- Liste indirilene kadar ya da internet yokken, büyük reklam ağlarından oluşan kısa bir yerleşik liste kullanılır.
-- Sadece "üçüncü taraf" istekler engellenir: bir sitede doubleclick.net'ten gelen reklam engellenir,
-  ama doubleclick.net'i doğrudan açarsan sayfa açılır.
-- Linux ve macOS'ta WebKit'in yerleşik içerik engelleyicisi kullanılır: kurallar bir kez derlenir
-  (yaklaşık 4 saniye, haftada bir) ve sonraki açılışlarda diskten hazır yüklenir.
-  Windows'ta WebView2 her isteği tarayıcıya sorar ve listedeki sunuculara gidenler 403 ile reddedilir.
+- Listeler: [EasyList](https://easylist.to), [EasyPrivacy](https://easylist.to) ve Türk siteleri için
+  [AdGuard Türkçe](https://github.com/AdguardTeam/AdGuardFilters) (~147 bin kural). İlk açılışta
+  GitHub üzerinden indirilir, 4 günde bir kendiliğinden güncellenir. Ayarlar'daki
+  "Listeleri şimdi güncelle" ile elle de güncellenebilir. Listeler tarayıcının içine gömülmez.
+- Listeler indirilene kadar ya da internet yokken, büyük reklam ağlarından oluşan kısa bir yerleşik liste kullanılır.
+- Windows'ta WebView2 her isteği ve her gömülü çerçeveyi motora sorar.
+  Linux ve macOS'ta ağ kuralları WebKit'in yerleşik içerik engelleyicisine çevrilir (yaklaşık
+  114 bin kural): bir kez derlenir ve sonraki açılışlarda diskten hazır yüklenir.
+- Derlenmiş motor diske kaydedilir; tarayıcı açıldıktan yarım saniye sonra engelleme hazırdır.
+  Motor tarayıcının ana sürecinde birkaç on MB bellek kullanır.
 
-**Sınırlar:** Alan adı tabanlı bir engelleyicidir. Sitenin kendi sunucusundan gelen reklamları
-(ör. YouTube video reklamları) ve reklamdan kalan boş kutuları engellemez. uBlock Origin kadar kapsamlı değildir.
+**Sınırlar:** Sayfanın içinde çalışan reklam önleyici betikleri (uBlock'un "scriptlet"leri) henüz
+desteklenmez; bu yüzden YouTube video reklamları gibi sitenin kendi oynatıcısına gömülü reklamlar
+ve bazı "reklam engelleyiciyi kapat" uyarıları geçebilir. Gömülü çerçevelerin içindeki kutular
+gizlenmez (istekleri yine engellenir).
 
 ## Koyu mod
 
@@ -156,7 +165,7 @@ cargo test -- --ignored        # reklam listesini gerçekten indiren test (inter
 ## Henüz olmayanlar
 
 - Site bazında reklam engelleyici istisnası (şimdilik kalkan tüm siteler için açar/kapatır)
-- Reklam kutularını gizleme (kozmetik filtreler)
+- Reklam önleyici sayfa betikleri (scriptlet) ve gömülü çerçevelerde kutu gizleme
 - Yer imi klasörleri ve tarayıcılardan yer imi aktarma
 - Adres çubuğunda yazarken geçmişten öneri
 - İndirmeler listesi (şimdilik dosyalar İndirilenler klasörüne iner ve bildirim çıkar)
@@ -172,7 +181,7 @@ src/
   browser.rs     sekmeler ↔ webview'ler, uyutma, oturum, arayüzle mesajlaşma
   tabs.rs        sekme listesi mantığı (test edilir)
   address.rs     adres çubuğu: URL mi arama mı? (test edilir)
-  adblock.rs     reklam listesi: indirme, ayrıştırma, eşleştirme, WebKit kuralları (test edilir)
+  adfilter.rs    reklam filtreleri: listeleri indirme, Brave motoru, WebKit kuralları, kozmetik (test edilir)
   blocker.rs     engelleyiciyi webview'lere bağlar (Linux / macOS / Windows)
   config.rs      ayarlar ve oturum dosyaları (test edilir)
   library.rs     yer imleri ve geçmiş: ekleme, silme, arama (test edilir)

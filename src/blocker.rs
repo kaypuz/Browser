@@ -1,14 +1,16 @@
 //! Reklam engelleyiciyi webview'lere bağlar.
 //!
-//! - Linux (WebKitGTK) ve macOS (WKWebView): WebKit'in yerleşik içerik engelleyicisi.
-//!   Kurallar bir kez derlenip diske kaydedilir; sonraki açılışlarda hazır yüklenir.
-//!   Engelleme motorun içinde, istek hiç başlamadan yapılır.
-//! - Windows (WebView2): her istek yakalanır, listede olan reklam sunucusuna
-//!   gidecekse tarayıcıdan çıkmadan 403 ile cevaplanır.
+//! - Linux (WebKitGTK) ve macOS (WKWebView): ağ kuralları WebKit'in yerleşik içerik
+//!   engelleyicisine verilir. Kurallar bir kez derlenip diske kaydedilir; sonraki
+//!   açılışlarda hazır yüklenir. Engelleme motorun içinde, istek hiç başlamadan yapılır.
+//! - Windows (WebView2): her istek ve her gömülü çerçeve yakalanır ve Brave'in
+//!   engelleme motoruna sorulur; engellenecekse tarayıcıdan çıkmadan durdurulur.
+//! - Kozmetik kurallar (reklam kutularını gizleme) her platformda aynı motordan gelir;
+//!   onları `browser.rs` sayfaya ekler.
 //!
 //! Hepsi ana iş parçacığında çalışır.
 
-use crate::adblock::{Blocklist, ListInfo};
+use crate::adfilter::{Filters, ListInfo};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -24,9 +26,7 @@ pub struct AdBlocker {
 
 struct Inner {
     enabled: Cell<bool>,
-    /// Windows bu listeyle karar verir; diğerleri derlenmiş kuralları kullanır.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    list: RefCell<Rc<Blocklist>>,
+    filters: RefCell<Rc<Filters>>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     compiled: RefCell<Option<webkit::Rules>>,
     #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
@@ -38,7 +38,7 @@ impl AdBlocker {
         Self {
             inner: Rc::new(Inner {
                 enabled: Cell::new(enabled),
-                list: RefCell::new(Rc::new(Blocklist::default())),
+                filters: RefCell::new(Rc::new(Filters::builtin())),
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 compiled: RefCell::new(None),
                 compiled_dir,
@@ -51,6 +51,15 @@ impl AdBlocker {
         self.inner.enabled.set(enabled);
     }
 
+    pub fn enabled(&self) -> bool {
+        self.inner.enabled.get()
+    }
+
+    /// Güncel filtre motoru (kozmetik kurallar için).
+    pub fn filters(&self) -> Rc<Filters> {
+        Rc::clone(&self.inner.filters.borrow())
+    }
+
     /// Derlenmiş kurallar hazır mı? (Windows'ta derleme yoktur, hep hazırdır.)
     pub fn ready(&self) -> bool {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -59,34 +68,36 @@ impl AdBlocker {
         true
     }
 
-    /// Yeni listeyi kullanmaya başlar. Linux/macOS'ta kurallar arka planda derlenir
-    /// (liste değişmediyse diskteki derlenmiş hali yüklenir); bitince `on_ready` çağrılır.
-    pub fn set_list(
+    /// Yeni filtreleri kullanmaya başlar. Linux/macOS'ta WebKit kuralları derlenir
+    /// (liste değişmediyse diskteki derlenmiş hali yüklenir; `content_rules` hiç
+    /// çağrılmaz); bitince `on_ready` çağrılır.
+    #[allow(unused_variables)]
+    pub fn set_filters(
         &self,
-        domains: Vec<String>,
+        filters: Filters,
         info: ListInfo,
+        content_rules: impl FnOnce() -> String + 'static,
         on_ready: impl FnOnce(bool) + 'static,
     ) {
+        *self.inner.filters.borrow_mut() = Rc::new(filters);
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             let inner = Rc::clone(&self.inner);
-            let version = info.rules_id();
-            let rules =
-                move || crate::adblock::content_rules_json(domains.iter().map(String::as_str));
-            webkit::prepare(&self.inner.compiled_dir, &version, rules, move |compiled| {
-                let ok = compiled.is_some();
-                if ok {
-                    *inner.compiled.borrow_mut() = compiled;
-                }
-                on_ready(ok);
-            });
+            webkit::prepare(
+                &self.inner.compiled_dir,
+                &info.rules_id(),
+                content_rules,
+                move |compiled| {
+                    let ok = compiled.is_some();
+                    if ok {
+                        *inner.compiled.borrow_mut() = compiled;
+                    }
+                    on_ready(ok);
+                },
+            );
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        {
-            let _ = info;
-            *self.inner.list.borrow_mut() = Rc::new(Blocklist::new(domains));
-            on_ready(true);
-        }
+        on_ready(true);
     }
 
     /// Yeni açılan sekme webview'ine engelleyiciyi bağlar. Sayfa yüklenmeden çağrılmalı.
@@ -404,6 +415,23 @@ mod windows {
     use windows_core::{HSTRING, Interface, PWSTR};
     use wry::{WebView, WebViewExtWindows};
 
+    /// WebView2'nin kaynak türü → filtre listelerindeki tür adı.
+    fn request_kind(context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> &'static str {
+        use webview2_com::Microsoft::Web::WebView2::Win32::*;
+        match context {
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => "stylesheet",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => "image",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA => "media",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT => "font",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => "script",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST
+            | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH => "xhr",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => "websocket",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING => "ping",
+            _ => "other",
+        }
+    }
+
     /// Sekmenin şu an gösterdiği sayfanın adresi (birinci/üçüncü taraf ayrımı için).
     unsafe fn page_url(webview: &ICoreWebView2) -> windows_core::Result<String> {
         let mut source = PWSTR::null();
@@ -437,7 +465,8 @@ mod windows {
                     args.Request()?.Uri(&mut uri)?;
                     let uri = take_pwstr(uri);
                     let page = page_url(&sender)?;
-                    if inner.list.borrow().blocks(&uri, &page) {
+                    let kind = request_kind(context);
+                    if inner.filters.borrow().blocks(&uri, &page, kind) {
                         let response = environment.CreateWebResourceResponse(
                             None,
                             403,
@@ -465,7 +494,7 @@ mod windows {
                 args.Uri(&mut uri)?;
                 let uri = take_pwstr(uri);
                 let page = page_url(&sender)?;
-                if inner.list.borrow().blocks(&uri, &page) {
+                if inner.filters.borrow().blocks(&uri, &page, "subdocument") {
                     args.SetCancel(true)?;
                 }
             }

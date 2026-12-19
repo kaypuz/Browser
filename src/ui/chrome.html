@@ -298,13 +298,14 @@
       <div class="row check">
         <input id="s-adblock" type="checkbox">
         <div><label for="s-adblock">Reklamları ve takipçileri engelle</label>
-          <div class="hint">Reklam sunucularına giden istekler hiç yapılmaz: sayfalar daha hızlı açılır, daha az RAM kullanır.
+          <div class="hint">Brave tarayıcısının engelleme motoruyla çalışır. Reklam ve takipçi istekleri hiç yapılmaz,
+            reklamdan kalan boş kutular gizlenir: sayfalar daha hızlı açılır, daha az RAM kullanır.
             Araç çubuğundaki kalkan düğmesiyle de açıp kapatabilirsin.</div></div>
       </div>
       <div class="row">
         <div class="inline">
           <span class="hint" id="ad-info"></span>
-          <button type="button" id="ad-update">Listeyi şimdi güncelle</button>
+          <button type="button" id="ad-update">Listeleri şimdi güncelle</button>
         </div>
       </div>
 
@@ -612,11 +613,11 @@
     const ad = state.adblock || {};
     const count = (ad.domains || 0).toLocaleString('tr-TR');
     let text;
-    if (ad.updating) text = 'Liste indiriliyor…';
-    else if (!ad.updated) text = `Yerleşik kısa liste kullanılıyor (${count} alan adı). Tam liste ilk fırsatta indirilecek.`;
+    if (ad.updating) text = 'Listeler indiriliyor…';
+    else if (!ad.updated) text = `Yerleşik kısa liste kullanılıyor (${count} alan adı). Tam listeler ilk fırsatta indirilecek.`;
     else {
       const date = new Date(ad.updated * 1000).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
-      text = `${count} reklam ve takipçi alan adı · son güncelleme ${date}`;
+      text = `EasyList, EasyPrivacy ve AdGuard Türkçe: ${count} kural · son güncelleme ${date}`;
     }
     if (ad.enabled && !ad.ready && !ad.updating) text += ' · kurallar hazırlanıyor…';
     $('ad-info').textContent = text;

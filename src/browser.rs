@@ -10,15 +10,15 @@
 //! Gizli sekmeler kendi geçici veri deposuyla açılır; geçmişe ve oturuma yazılmaz,
 //! kapanınca çerezleri ve site verileri silinir.
 
-use crate::adblock::{self, ListInfo, ListStore};
 use crate::address;
+use crate::adfilter::{self, Compiled, ListInfo, ListStore};
 use crate::blocker::AdBlocker;
 use crate::config::{self, Paths, SEARCH_ENGINES, Session, Settings, Theme};
 use crate::library::{self, Bookmark, Bookmarks, History};
 use crate::platform;
 use crate::tabs::{TabId, TabStrip};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 use tao::event_loop::EventLoopProxy;
@@ -67,7 +67,7 @@ pub enum UserEvent {
         success: bool,
     },
     /// Arka plandaki indirme bitti.
-    AdListDownloaded(Result<(Vec<String>, ListInfo), String>),
+    AdListDownloaded(Result<Compiled, String>),
     /// Reklam kuralları derlendi (ya da derlenemedi).
     AdRulesReady(bool),
 }
@@ -266,6 +266,17 @@ pub struct Browser {
     /// Kullanıcı "şimdi güncelle" dediyse sonucu bildirilir.
     ad_update_manual: bool,
     ad_last_attempt: Option<Instant>,
+    /// Sekmedeki sayfanın kozmetik kurallarına istisnalar ve "genel gizleme yok" bayrağı.
+    cosmetic: HashMap<TabId, (HashSet<String>, bool)>,
+}
+
+/// Sayfanın bildirdiği sınıf ve kimlik adları (kozmetik genel kurallar için).
+#[derive(Deserialize)]
+struct CosmeticNames {
+    #[serde(default)]
+    c: Vec<String>,
+    #[serde(default)]
+    i: Vec<String>,
 }
 
 impl Browser {
@@ -312,6 +323,7 @@ impl Browser {
             ad_updating: false,
             ad_update_manual: false,
             ad_last_attempt: None,
+            cosmetic: HashMap::new(),
             startup_settings: settings.clone(),
             settings,
             chrome,
@@ -333,19 +345,25 @@ impl Browser {
 
     /// Diskteki (yoksa yerleşik) listeyi kullanmaya başlar; eskiyse yenisini indirir.
     fn load_ad_list(&mut self) {
-        let (domains, info) = self.ad_store.load();
-        self.use_ad_list(domains, info);
+        let (filters, info) = self.ad_store.load();
+        self.use_filters(filters, info);
         if self.ad_info.is_stale(SystemTime::now()) {
             self.start_ad_download(false);
         }
     }
 
-    fn use_ad_list(&mut self, domains: Vec<String>, info: ListInfo) {
+    fn use_filters(&mut self, filters: adfilter::Filters, info: ListInfo) {
         self.ad_info = info;
         let proxy = self.proxy.clone();
-        self.blocker.set_list(domains, info, move |ok| {
-            let _ = proxy.send_event(UserEvent::AdRulesReady(ok));
-        });
+        let store = ListStore::new(self.paths.ad_lists.clone());
+        self.blocker.set_filters(
+            filters,
+            info,
+            move || store.content_rules(&info),
+            move |ok| {
+                let _ = proxy.send_event(UserEvent::AdRulesReady(ok));
+            },
+        );
     }
 
     fn start_ad_download(&mut self, manual: bool) {
@@ -357,33 +375,44 @@ impl Browser {
         self.ad_last_attempt = Some(Instant::now());
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
-            let _ = proxy.send_event(UserEvent::AdListDownloaded(adblock::download()));
+            let _ = proxy.send_event(UserEvent::AdListDownloaded(adfilter::download()));
         });
         self.render();
     }
 
-    fn on_ad_list_downloaded(&mut self, result: Result<(Vec<String>, ListInfo), String>) {
+    fn on_ad_list_downloaded(&mut self, result: Result<Compiled, String>) {
         self.ad_updating = false;
         let manual = std::mem::take(&mut self.ad_update_manual);
+        let result = result.and_then(|compiled| {
+            adfilter::Filters::from_bytes(&compiled.engine)
+                .map(|filters| (compiled, filters))
+                .ok_or_else(|| "derlenen motor açılamadı".to_string())
+        });
         match result {
-            Ok((domains, info)) => {
-                if let Err(err) = self.ad_store.save(&domains, &info) {
+            Ok((compiled, filters)) => {
+                if let Err(err) = self.ad_store.save(&compiled) {
                     eprintln!("hafif: reklam listesi kaydedilemedi: {err}");
                 }
+                let info = compiled.info;
                 if manual {
                     self.chrome_call(
                         "toast",
-                        &format!("Reklam listesi güncellendi: {} alan adı", info.count),
+                        &format!(
+                            "Reklam listeleri güncellendi: {} kural",
+                            format_count(info.count)
+                        ),
                     );
                 }
-                self.use_ad_list(domains, info);
+                // Kurallar diskten okunur; derlenmiş metni bellekte tutmaya gerek yok.
+                drop(compiled);
+                self.use_filters(filters, info);
             }
             Err(err) => {
                 eprintln!("hafif: reklam listesi indirilemedi: {err}");
                 if manual {
                     self.chrome_call(
                         "toast",
-                        "Reklam listesi indirilemedi; eski liste kullanılıyor",
+                        "Reklam listeleri indirilemedi; eski liste kullanılıyor",
                     );
                 }
             }
@@ -406,6 +435,14 @@ impl Browser {
         self.blocker.set_enabled(enabled);
         for view in self.views.values() {
             self.blocker.apply(view);
+            if !enabled {
+                // Eklenmiş gizleme stillerini kaldır.
+                let _ =
+                    view.evaluate_script("window.__hafifGizle && window.__hafifGizle(null, false)");
+            }
+        }
+        if !enabled {
+            self.cosmetic.clear();
         }
     }
 
@@ -809,6 +846,14 @@ impl Browser {
     /// Sayfanın içinden gelen mesajlar. Sayfa yabancı koddur: sadece zararsız
     /// klavye kısayolları ve "adres değişti" ipucu kabul edilir.
     fn on_content(&mut self, tab: TabId, message: &str) {
+        if message == "cosmetic" {
+            self.send_site_cosmetics(tab);
+            return;
+        }
+        if let Some(json) = message.strip_prefix("cosmetic-names:") {
+            self.send_generic_cosmetics(tab, json);
+            return;
+        }
         if message == "url-changed" {
             // Sayfanın söylediği adrese değil, motorun bildiği gerçek adrese bakılır.
             if let Some(url) = self.views.get(&tab).and_then(|v| v.url().ok())
@@ -839,6 +884,55 @@ impl Browser {
             "forward" => self.run_in_active("history.forward()"),
             "focus-address" => self.focus_address(),
             _ => {}
+        }
+    }
+
+    /// Sayfa açılırken: bu siteye özel gizleme kurallarını sayfaya ekler.
+    fn send_site_cosmetics(&mut self, tab: TabId) {
+        if !self.blocker.enabled() {
+            return;
+        }
+        // Sayfanın söylediği adrese değil, motorun bildiği gerçek adrese bakılır.
+        let Some(view) = self.views.get(&tab) else {
+            return;
+        };
+        let Some(url) = view.url().ok().filter(|u| is_http_url(u)) else {
+            return;
+        };
+        let resources = self.blocker.filters().cosmetic(&url);
+        let css = adfilter::hide_css(&resources.hide_selectors);
+        inject_hide_css(view, &css, !resources.generichide);
+        self.cosmetic
+            .insert(tab, (resources.exceptions, resources.generichide));
+    }
+
+    /// Sayfa, içinde gördüğü sınıf ve kimlik adlarını bildirdi: bunlara uyan genel
+    /// gizleme kurallarını ekler. Sayfa yabancı koddur; boyut sınırlanır, gelen adlar
+    /// yalnızca aynı sayfaya geri dönecek seçicileri bulmak için kullanılır.
+    fn send_generic_cosmetics(&mut self, tab: TabId, json: &str) {
+        if !self.blocker.enabled() || json.len() > 256 * 1024 {
+            return;
+        }
+        let Some((exceptions, generichide)) = self.cosmetic.get(&tab) else {
+            return;
+        };
+        if *generichide {
+            return;
+        }
+        let Ok(mut names) = serde_json::from_str::<CosmeticNames>(json) else {
+            return;
+        };
+        names.c.truncate(adfilter::MAX_COSMETIC_NAMES);
+        names.i.truncate(adfilter::MAX_COSMETIC_NAMES);
+        let selectors = self
+            .blocker
+            .filters()
+            .generic_selectors(&names.c, &names.i, exceptions);
+        if selectors.is_empty() {
+            return;
+        }
+        if let Some(view) = self.views.get(&tab) {
+            inject_hide_css(view, &adfilter::hide_css(&selectors), true);
         }
     }
 
@@ -906,6 +1000,7 @@ impl Browser {
 
     fn close_tab(&mut self, id: TabId) {
         self.views.remove(&id);
+        self.cosmetic.remove(&id);
         let was_active = self.tabs.active() == Some(id);
         let was_private = self.tabs.get(id).is_some_and(|t| t.private);
         let next = self.tabs.close(id, Instant::now());
@@ -929,6 +1024,7 @@ impl Browser {
         if self.tabs.active() == Some(id) || self.tabs.get(id).is_none_or(|t| t.private) {
             return;
         }
+        self.cosmetic.remove(&id);
         if let Some(view) = self.views.remove(&id) {
             let url = view.url().ok().filter(|u| !u.is_empty());
             if let (Some(url), Some(tab)) = (url, self.tabs.get_mut(id)) {
@@ -1215,6 +1311,28 @@ fn content_rect((width, height): (f64, f64), top: f64) -> Rect {
     }
 }
 
+/// Gizleme stilini sayfaya ekler (`ui/content.js` içindeki `__hafifGizle`).
+fn inject_hide_css(view: &WebView, css: &str, want_names: bool) {
+    if let Ok(arg) = serde_json::to_string(css) {
+        let _ = view.evaluate_script(&format!(
+            "window.__hafifGizle && window.__hafifGizle({arg}, {want_names})"
+        ));
+    }
+}
+
+/// 51752 → "51.752"
+fn format_count(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
+}
+
 fn is_http_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     lower.starts_with("http://") || lower.starts_with("https://")
@@ -1288,6 +1406,13 @@ mod tests {
         assert!(
             serde_json::from_str::<ChromeCommand>(r#"{"cmd":"open-panel","panel":"x"}"#).is_err()
         );
+    }
+
+    #[test]
+    fn counts_use_turkish_thousands_separator() {
+        assert_eq!(format_count(7), "7");
+        assert_eq!(format_count(1000), "1.000");
+        assert_eq!(format_count(151752), "151.752");
     }
 
     #[test]

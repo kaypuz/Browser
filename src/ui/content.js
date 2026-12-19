@@ -94,4 +94,87 @@
   });
   updateDark();
   document.addEventListener('DOMContentLoaded', updateDark);
+
+  // Reklam kutularını gizleme (kozmetik filtreler). Tarayıcı, bu sayfanın adresine göre
+  // gizlenecek öğeleri `__hafifGizle` ile gönderir. Genel kurallar için sayfadaki sınıf ve
+  // kimlik adları bildirilir; tarayıcı sadece bunlara uyan seçicileri geri yollar.
+  const HIDE_ID = 'hafif-gizle';
+  const seenNames = new Set();
+  let wantNames = false;
+  let namesTimer = 0;
+  const hideStyle = () => {
+    let el = document.getElementById(HIDE_ID);
+    if (!el) {
+      el = document.createElement('style');
+      el.id = HIDE_ID;
+      (document.head || document.documentElement).appendChild(el);
+    }
+    return el;
+  };
+  const collectNames = (root) => {
+    const classes = [];
+    const ids = [];
+    const visit = (el) => {
+      if (el.id && !seenNames.has('#' + el.id)) { seenNames.add('#' + el.id); ids.push(el.id); }
+      const list = el.classList;
+      if (list) {
+        for (const c of list) {
+          if (!seenNames.has('.' + c)) { seenNames.add('.' + c); classes.push(c); }
+        }
+      }
+    };
+    if (root.nodeType === 1) {
+      visit(root);
+      for (const el of root.querySelectorAll('[id],[class]')) visit(el);
+    }
+    return { classes, ids };
+  };
+  const pending = { c: [], i: [] };
+  const flushNames = () => {
+    namesTimer = 0;
+    if (!pending.c.length && !pending.i.length) return;
+    const body = JSON.stringify({ c: pending.c.slice(0, 4000), i: pending.i.slice(0, 4000) });
+    pending.c = [];
+    pending.i = [];
+    send('cosmetic-names:' + body);
+  };
+  const queueNames = (root) => {
+    if (!wantNames || !root) return;
+    const { classes, ids } = collectNames(root);
+    pending.c.push(...classes);
+    pending.i.push(...ids);
+    if (!namesTimer && (pending.c.length || pending.i.length)) namesTimer = setTimeout(flushNames, 300);
+  };
+  let observer = null;
+  const watch = () => {
+    if (observer || !wantNames || !document.documentElement) return;
+    queueNames(document.documentElement);
+    observer = new MutationObserver((records) => {
+      for (const r of records) {
+        if (r.type === 'attributes') queueNames(r.target);
+        else for (const n of r.addedNodes) queueNames(n);
+      }
+    });
+    observer.observe(document.documentElement, {
+      childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'id'],
+    });
+  };
+  Object.defineProperty(window, '__hafifGizle', {
+    value: (css, names) => {
+      if (css === null) {
+        const el = document.getElementById(HIDE_ID);
+        if (el) el.remove();
+        wantNames = false;
+        if (observer) { observer.disconnect(); observer = null; }
+        return;
+      }
+      if (css) hideStyle().textContent += css;
+      if (names && !wantNames) {
+        wantNames = true;
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch);
+        else watch();
+      }
+    },
+  });
+  send('cosmetic');
 })();
