@@ -6,11 +6,15 @@
 //! - Belirli süre kullanılmayan sekme uyutulur: webview'i tamamen kapatılır,
 //!   sadece adresi ve başlığı saklanır. Tıklanınca kaldığı adresten yeniden açılır.
 //! - Önceki oturumdan geri gelen sekmeler uyur durumda başlar.
+//!
+//! Gizli sekmeler kendi geçici veri deposuyla açılır; geçmişe ve oturuma yazılmaz,
+//! kapanınca çerezleri ve site verileri silinir.
 
 use crate::adblock::{self, ListInfo, ListStore};
 use crate::address;
 use crate::blocker::AdBlocker;
 use crate::config::{self, Paths, SEARCH_ENGINES, Session, Settings, Theme};
+use crate::library::{self, Bookmark, Bookmarks, History};
 use crate::platform;
 use crate::tabs::{TabId, TabStrip};
 use serde::{Deserialize, Serialize};
@@ -24,6 +28,8 @@ use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBu
 
 /// Sekme çubuğu + araç çubuğu yüksekliği (mantıksal piksel). `ui/chrome.html` ile aynı olmalı.
 const CHROME_HEIGHT: f64 = 76.0;
+/// Yer imleri çubuğu açıksa arayüz bu kadar uzar.
+const BOOKMARKS_BAR_HEIGHT: f64 = 28.0;
 const TICK_EVERY: Duration = Duration::from_secs(30);
 /// Reklam listesi indirilemezse bu süre geçmeden yeniden denenmez.
 const AD_LIST_RETRY: Duration = Duration::from_secs(60 * 60);
@@ -51,7 +57,11 @@ pub enum UserEvent {
         tab: TabId,
         title: String,
     },
-    OpenInNewTab(String),
+    /// Sayfa yeni pencere istedi; gizli sekmeden geldiyse yeni sekme de gizli açılır.
+    OpenInNewTab {
+        from: TabId,
+        url: String,
+    },
     DownloadFinished {
         path: Option<PathBuf>,
         success: bool,
@@ -67,24 +77,72 @@ pub enum UserEvent {
 #[serde(tag = "cmd", rename_all = "kebab-case")]
 enum ChromeCommand {
     Ready,
-    Navigate { input: String },
+    Navigate {
+        input: String,
+    },
     Back,
     Forward,
     Reload,
     Stop,
     NewTab,
-    CloseTab { id: TabId },
-    Activate { id: TabId },
-    SleepTab { id: TabId },
+    CloseTab {
+        id: TabId,
+    },
+    Activate {
+        id: TabId,
+    },
+    SleepTab {
+        id: TabId,
+    },
     SleepBackground,
     NextTab,
     PrevTab,
-    OpenSettings,
-    CloseSettings,
-    SaveSettings { settings: Settings },
+    OpenPanel {
+        panel: Panel,
+    },
+    ClosePanel,
+    SaveSettings {
+        settings: Settings,
+    },
     ToggleAdBlock,
     UpdateAdList,
     ToggleDark,
+    NewPrivateTab,
+    /// Ön sekmeyi yer imlerine ekler ya da çıkarır.
+    ToggleBookmark,
+    RemoveBookmark {
+        url: String,
+    },
+    RenameBookmark {
+        url: String,
+        title: String,
+    },
+    MoveBookmark {
+        url: String,
+        to: usize,
+    },
+    ToggleBookmarksBar,
+    /// Yer imi ya da geçmişten bir adres açar.
+    OpenUrl {
+        url: String,
+        new_tab: bool,
+    },
+    SearchHistory {
+        query: String,
+    },
+    RemoveHistory {
+        url: String,
+    },
+    ClearHistory,
+}
+
+/// Arayüzün tüm pencereyi kapladığı sayfalar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Panel {
+    Settings,
+    Bookmarks,
+    History,
 }
 
 #[derive(Serialize)]
@@ -94,6 +152,7 @@ struct TabView<'a> {
     url: &'a str,
     loading: bool,
     asleep: bool,
+    private: bool,
 }
 
 #[derive(Serialize)]
@@ -106,6 +165,18 @@ struct ChromeState<'a> {
     /// Şu an koyu tema mı görünüyor (sistem ayarı dahil).
     dark: bool,
     adblock: AdBlockView,
+    panel: Option<Panel>,
+    bookmarks: &'a [Bookmark],
+    /// Ön sekmenin adresi yer imlerinde mi.
+    bookmarked: bool,
+    history_count: usize,
+}
+
+#[derive(Serialize)]
+struct HistoryView<'a> {
+    query: &'a str,
+    entries: Vec<&'a library::HistoryEntry>,
+    total: usize,
 }
 
 #[derive(Serialize)]
@@ -180,7 +251,11 @@ pub struct Browser {
     chrome: WebView,
     tabs: TabStrip,
     views: HashMap<TabId, WebView>,
-    settings_open: bool,
+    panel: Option<Panel>,
+    bookmarks: Bookmarks,
+    history: History,
+    history_dirty: bool,
+    history_query: String,
     session_dirty: bool,
     next_tick: Instant,
     last_page_opened_tab: Option<Instant>,
@@ -205,7 +280,11 @@ impl Browser {
             let proxy = proxy.clone();
             let builder = WebViewBuilder::new_with_web_context(&mut context)
                 .with_html(CHROME_HTML)
-                .with_bounds(chrome_rect(host.logical_size(), false))
+                .with_bounds(chrome_rect(
+                    host.logical_size(),
+                    chrome_height(&settings),
+                    false,
+                ))
                 .with_ipc_handler(move |request| {
                     let _ = proxy.send_event(UserEvent::Chrome(request.body().clone()));
                 })
@@ -219,6 +298,8 @@ impl Browser {
 
         let ad_store = ListStore::new(paths.ad_lists.clone());
         let blocker = AdBlocker::new(settings.block_ads, ad_store.compiled_dir());
+        let bookmarks: Bookmarks = config::load(&paths.bookmarks);
+        let history: History = config::load(&paths.history);
 
         let mut browser = Self {
             host,
@@ -236,7 +317,11 @@ impl Browser {
             chrome,
             tabs: TabStrip::new(),
             views: HashMap::new(),
-            settings_open: false,
+            panel: None,
+            bookmarks,
+            history,
+            history_dirty: false,
+            history_query: String::new(),
             session_dirty: false,
             next_tick: Instant::now() + TICK_EVERY,
             last_page_opened_tab: None,
@@ -375,7 +460,7 @@ impl Browser {
             Session::default()
         };
         if session.tabs.is_empty() {
-            self.new_tab(None, true);
+            self.new_tab(None, true, false);
             return;
         }
         let now = Instant::now();
@@ -416,6 +501,9 @@ impl Browser {
         if self.session_dirty {
             self.save_session();
         }
+        if self.history_dirty {
+            self.save_history();
+        }
         let may_retry = self
             .ad_last_attempt
             .is_none_or(|last| now.duration_since(last) >= AD_LIST_RETRY);
@@ -424,18 +512,31 @@ impl Browser {
         }
     }
 
+    fn chrome_height(&self) -> f64 {
+        chrome_height(&self.settings)
+    }
+
+    fn content_rect(&self) -> Rect {
+        content_rect(self.host.logical_size(), self.chrome_height())
+    }
+
     pub fn layout(&self) {
         let size = self.host.logical_size();
-        let _ = self
-            .chrome
-            .set_bounds(chrome_rect(size, self.settings_open));
+        let _ = self.chrome.set_bounds(chrome_rect(
+            size,
+            self.chrome_height(),
+            self.panel.is_some(),
+        ));
         if let Some(view) = self.tabs.active().and_then(|id| self.views.get(&id)) {
-            let _ = view.set_bounds(content_rect(size));
+            let _ = view.set_bounds(self.content_rect());
         }
     }
 
     pub fn shutdown(&mut self) {
         self.save_session();
+        if self.history_dirty {
+            self.save_history();
+        }
     }
 
     pub fn handle(&mut self, event: UserEvent) {
@@ -461,6 +562,9 @@ impl Browser {
                     t.url = url;
                     self.session_dirty = true;
                 }
+                if !started {
+                    self.record_visit(tab);
+                }
                 // Sayfa betiği sekme açılırkenki ayarla oluşur; her yeni sayfada güncelini bildir.
                 if let Some(view) = self.views.get(&tab) {
                     let _ = view.evaluate_script(&format!(
@@ -472,6 +576,9 @@ impl Browser {
             }
             UserEvent::Title { tab, title } => {
                 if let Some(t) = self.tabs.get_mut(tab) {
+                    if !t.private && self.settings.save_history {
+                        self.history_dirty |= self.history.set_title(&t.url, &title);
+                    }
                     t.title = title;
                 }
                 if self.tabs.active() == Some(tab) {
@@ -479,9 +586,10 @@ impl Browser {
                 }
                 self.render();
             }
-            UserEvent::OpenInNewTab(url) => {
+            UserEvent::OpenInNewTab { from, url } => {
                 if self.page_may_open_tab() {
-                    self.new_tab(Some(&url), false);
+                    let private = self.tabs.get(from).is_some_and(|t| t.private);
+                    self.new_tab(Some(&url), false, private);
                 }
             }
             UserEvent::DownloadFinished { path, success } => {
@@ -510,7 +618,8 @@ impl Browser {
             ChromeCommand::Forward => self.run_in_active("history.forward()"),
             ChromeCommand::Stop => self.run_in_active("window.stop()"),
             ChromeCommand::Reload => self.reload(),
-            ChromeCommand::NewTab => self.new_tab(None, true),
+            ChromeCommand::NewTab => self.new_tab(None, true, false),
+            ChromeCommand::NewPrivateTab => self.new_tab(None, true, true),
             ChromeCommand::CloseTab { id } => self.close_tab(id),
             ChromeCommand::Activate { id } => self.activate(id),
             ChromeCommand::NextTab => self.cycle(1),
@@ -525,10 +634,13 @@ impl Browser {
                 }
                 self.render();
             }
-            ChromeCommand::OpenSettings => self.set_settings_open(true),
-            ChromeCommand::CloseSettings => self.set_settings_open(false),
+            ChromeCommand::OpenPanel { panel } => self.set_panel(Some(panel)),
+            ChromeCommand::ClosePanel => self.set_panel(None),
             ChromeCommand::SaveSettings { settings } => {
                 let previous = std::mem::replace(&mut self.settings, settings.sanitized());
+                if previous.show_bookmarks_bar != self.settings.show_bookmarks_bar {
+                    self.layout();
+                }
                 if previous.block_ads != self.settings.block_ads {
                     self.set_ad_block(self.settings.block_ads);
                 }
@@ -566,6 +678,131 @@ impl Browser {
                 self.save_settings();
                 self.apply_theme();
             }
+            ChromeCommand::ToggleBookmark => self.toggle_bookmark(),
+            ChromeCommand::RemoveBookmark { url } => {
+                if self.bookmarks.remove(&url) {
+                    self.save_bookmarks();
+                }
+            }
+            ChromeCommand::RenameBookmark { url, title } => {
+                if self.bookmarks.rename(&url, &title) {
+                    self.save_bookmarks();
+                }
+            }
+            ChromeCommand::MoveBookmark { url, to } => {
+                if self.bookmarks.move_to(&url, to) {
+                    self.save_bookmarks();
+                }
+            }
+            ChromeCommand::ToggleBookmarksBar => self.toggle_bookmarks_bar(),
+            ChromeCommand::OpenUrl { url, new_tab } => {
+                // Arayüz yalnızca kayıtlı web adreslerini açabilir.
+                if !is_web_url(&url) {
+                    return;
+                }
+                if self.panel.is_some() {
+                    self.set_panel(None);
+                }
+                if new_tab {
+                    let private = self.tabs.active_tab().is_some_and(|t| t.private);
+                    self.new_tab(Some(&url), false, private);
+                } else {
+                    self.navigate_to(url);
+                }
+            }
+            ChromeCommand::SearchHistory { query } => {
+                self.history_query = query;
+                self.send_history();
+            }
+            ChromeCommand::RemoveHistory { url } => {
+                if self.history.remove(&url) {
+                    self.history_dirty = true;
+                    self.save_history();
+                }
+                self.send_history();
+                self.render();
+            }
+            ChromeCommand::ClearHistory => {
+                self.history.clear();
+                self.save_history();
+                self.chrome_call("toast", "Geçmiş temizlendi");
+                self.send_history();
+                self.render();
+            }
+        }
+    }
+
+    fn toggle_bookmark(&mut self) {
+        let Some(tab) = self.tabs.active_tab() else {
+            return;
+        };
+        if !is_web_url(&tab.url) {
+            self.chrome_call("toast", "Boş sayfa yer imlerine eklenemez");
+            return;
+        }
+        let (url, title) = (tab.url.clone(), tab.title.clone());
+        let text = if self.bookmarks.remove(&url) {
+            "Yer imi kaldırıldı"
+        } else {
+            let title = if title.trim().is_empty() {
+                &url
+            } else {
+                &title
+            };
+            self.bookmarks.add(&url, title);
+            "Yer imlerine eklendi"
+        };
+        self.save_bookmarks();
+        self.chrome_call("toast", text);
+    }
+
+    fn toggle_bookmarks_bar(&mut self) {
+        self.settings.show_bookmarks_bar = !self.settings.show_bookmarks_bar;
+        self.save_settings();
+        self.layout();
+        self.render();
+    }
+
+    fn save_bookmarks(&self) {
+        if let Err(err) = config::save(&self.paths.bookmarks, &self.bookmarks) {
+            self.chrome_call("toast", &format!("Yer imleri kaydedilemedi: {err}"));
+        }
+        self.render();
+    }
+
+    /// Sayfa yüklendi: gizli değilse ve geçmiş açıksa geçmişe yazılır.
+    fn record_visit(&mut self, id: TabId) {
+        if !self.settings.save_history {
+            return;
+        }
+        let Some(tab) = self.tabs.get(id) else { return };
+        if tab.private || !is_http_url(&tab.url) {
+            return;
+        }
+        self.history.record(&tab.url, &tab.title, unix_now());
+        self.history_dirty = true;
+    }
+
+    fn save_history(&mut self) {
+        if let Err(err) = config::save(&self.paths.history, &self.history) {
+            eprintln!("hafif: geçmiş kaydedilemedi: {err}");
+        }
+        self.history_dirty = false;
+    }
+
+    /// Geçmiş sayfası açıkken arama sonuçlarını arayüze yollar.
+    fn send_history(&self) {
+        let view = HistoryView {
+            query: &self.history_query,
+            entries: self
+                .history
+                .search(&self.history_query, library::HISTORY_PAGE),
+            total: self.history.entries.len(),
+        };
+        if let Ok(json) = serde_json::to_string(&view) {
+            let _ = self
+                .chrome
+                .evaluate_script(&format!("window.hafif && window.hafif.history({json})"));
         }
     }
 
@@ -579,6 +816,7 @@ impl Browser {
             {
                 t.url = url;
                 self.session_dirty = true;
+                self.record_visit(tab);
                 self.render();
             }
             return;
@@ -587,7 +825,12 @@ impl Browser {
             return;
         }
         match message {
-            "new-tab" if self.page_may_open_tab() => self.new_tab(None, true),
+            "new-tab" if self.page_may_open_tab() => self.new_tab(None, true, false),
+            "private-tab" if self.page_may_open_tab() => self.new_tab(None, true, true),
+            "bookmark" => self.toggle_bookmark(),
+            "bookmarks-bar" => self.toggle_bookmarks_bar(),
+            "bookmarks" => self.set_panel(Some(Panel::Bookmarks)),
+            "history" => self.set_panel(Some(Panel::History)),
             "close-tab" => self.close_tab(tab),
             "next-tab" => self.cycle(1),
             "prev-tab" => self.cycle(-1),
@@ -610,14 +853,18 @@ impl Browser {
         allowed
     }
 
-    fn new_tab(&mut self, url: Option<&str>, focus_address: bool) {
+    fn new_tab(&mut self, url: Option<&str>, focus_address: bool, private: bool) {
         let url = match url {
             Some(u) => u.to_string(),
             None if self.settings.new_tab_url.is_empty() => BLANK.to_string(),
             None => address::resolve(&self.settings.new_tab_url, &self.settings.search_engine)
                 .unwrap_or_else(|| BLANK.to_string()),
         };
-        let id = self.tabs.open(&url, true, Instant::now());
+        let id = if private {
+            self.tabs.open_private(&url, Instant::now())
+        } else {
+            self.tabs.open(&url, true, Instant::now())
+        };
         self.activate(id);
         if focus_address {
             self.focus_address();
@@ -640,9 +887,9 @@ impl Browser {
         }
         if let Some(view) = self.views.get(&id) {
             platform::set_background(view, false);
-            let _ = view.set_bounds(content_rect(self.host.logical_size()));
-            let _ = view.set_visible(!self.settings_open);
-            if !self.settings_open {
+            let _ = view.set_bounds(self.content_rect());
+            let _ = view.set_visible(self.panel.is_none());
+            if self.panel.is_none() {
                 let _ = view.focus();
             }
         }
@@ -660,9 +907,16 @@ impl Browser {
     fn close_tab(&mut self, id: TabId) {
         self.views.remove(&id);
         let was_active = self.tabs.active() == Some(id);
+        let was_private = self.tabs.get(id).is_some_and(|t| t.private);
         let next = self.tabs.close(id, Instant::now());
+        if was_private && !self.tabs.has_private() {
+            self.chrome_call(
+                "toast",
+                "Son gizli sekme kapandı: çerezleri ve site verileri silindi",
+            );
+        }
         match next {
-            None => self.new_tab(None, true),
+            None => self.new_tab(None, true, false),
             Some(next) if was_active => self.activate(next),
             Some(_) => {}
         }
@@ -672,7 +926,7 @@ impl Browser {
 
     /// Webview'i kapatıp RAM/VRAM'i boşaltır. Ön sekme uyutulmaz.
     fn sleep_tab(&mut self, id: TabId) {
-        if self.tabs.active() == Some(id) {
+        if self.tabs.active() == Some(id) || self.tabs.get(id).is_none_or(|t| t.private) {
             return;
         }
         if let Some(view) = self.views.remove(&id) {
@@ -691,12 +945,13 @@ impl Browser {
     /// Uyuyan sekmeye yeni bir webview açar.
     fn wake(&mut self, id: TabId) {
         let Some(tab) = self.tabs.get(id) else { return };
+        let private = tab.private;
         let url = if tab.url.is_empty() {
             BLANK.to_string()
         } else {
             tab.url.clone()
         };
-        let bounds = content_rect(self.host.logical_size());
+        let bounds = self.content_rect();
         let handle_reload = cfg!(not(windows)); // WebView2 F5/Ctrl+R'yi kendisi yapar.
         let script = CONTENT_JS
             .replace(
@@ -728,6 +983,8 @@ impl Browser {
             .with_url(BLANK)
             .with_bounds(bounds)
             .with_visible(false)
+            // Gizli sekme: kalıcı veri deposu yerine geçici bir depo kullanılır.
+            .with_incognito(private)
             .with_initialization_script_for_main_only(script, true)
             .with_back_forward_navigation_gestures(true)
             .with_ipc_handler(move |request| {
@@ -754,7 +1011,7 @@ impl Browser {
                 send(&p3, UserEvent::Title { tab: id, title });
             })
             .with_new_window_req_handler(move |url, _features| {
-                send(&p4, UserEvent::OpenInNewTab(url));
+                send(&p4, UserEvent::OpenInNewTab { from: id, url });
                 NewWindowResponse::Deny
             })
             .with_download_started_handler(|_url, path| {
@@ -784,9 +1041,12 @@ impl Browser {
     }
 
     fn navigate(&mut self, input: &str) {
-        let Some(url) = address::resolve(input, &self.settings.search_engine) else {
-            return;
-        };
+        if let Some(url) = address::resolve(input, &self.settings.search_engine) {
+            self.navigate_to(url);
+        }
+    }
+
+    fn navigate_to(&mut self, url: String) {
         let Some(id) = self.tabs.active() else { return };
         if let Some(tab) = self.tabs.get_mut(id) {
             tab.url = url.clone();
@@ -821,8 +1081,13 @@ impl Browser {
             .evaluate_script("window.hafif && window.hafif.focusAddress()");
     }
 
-    fn set_settings_open(&mut self, open: bool) {
-        self.settings_open = open;
+    fn set_panel(&mut self, panel: Option<Panel>) {
+        let open = panel.is_some();
+        self.panel = panel;
+        if panel == Some(Panel::History) {
+            self.history_query.clear();
+            self.send_history();
+        }
         if let Some(view) = self.tabs.active().and_then(|id| self.views.get(&id)) {
             let _ = view.set_visible(!open);
             if !open {
@@ -838,6 +1103,10 @@ impl Browser {
 
     fn update_window_title(&self) {
         let title = match self.tabs.active_tab() {
+            Some(tab) if tab.private && !tab.title.is_empty() => {
+                format!("{} — Hafif (Gizli)", tab.title)
+            }
+            Some(tab) if tab.private => "Hafif (Gizli)".to_string(),
             Some(tab) if !tab.title.is_empty() => format!("{} — Hafif", tab.title),
             _ => "Hafif".to_string(),
         };
@@ -859,6 +1128,7 @@ impl Browser {
                     url: &t.url,
                     loading: t.loading,
                     asleep: t.asleep,
+                    private: t.private,
                 })
                 .collect(),
             active: self.tabs.active(),
@@ -876,6 +1146,13 @@ impl Browser {
                 updated: self.ad_info.updated,
                 updating: self.ad_updating,
             },
+            panel: self.panel,
+            bookmarks: &self.bookmarks.items,
+            bookmarked: self
+                .tabs
+                .active_tab()
+                .is_some_and(|t| self.bookmarks.contains(&t.url)),
+            history_count: self.history.entries.len(),
         };
         if let Ok(json) = serde_json::to_string(&state) {
             let _ = self
@@ -894,7 +1171,11 @@ impl Browser {
 
     fn save_session(&mut self) {
         let session = if self.settings.restore_session {
-            let tabs: Vec<_> = self.tabs.iter().filter(|t| is_web_url(&t.url)).collect();
+            let tabs: Vec<_> = self
+                .tabs
+                .iter()
+                .filter(|t| !t.private && is_web_url(&t.url))
+                .collect();
             let active = self.tabs.active();
             Session {
                 active: tabs.iter().position(|t| Some(t.id) == active).unwrap_or(0),
@@ -911,23 +1192,38 @@ impl Browser {
     }
 }
 
-fn chrome_rect((width, height): (f64, f64), full: bool) -> Rect {
-    let h = if full {
-        height
+fn chrome_height(settings: &Settings) -> f64 {
+    if settings.show_bookmarks_bar {
+        CHROME_HEIGHT + BOOKMARKS_BAR_HEIGHT
     } else {
-        CHROME_HEIGHT.min(height)
-    };
+        CHROME_HEIGHT
+    }
+}
+
+fn chrome_rect((width, height): (f64, f64), top: f64, full: bool) -> Rect {
+    let h = if full { height } else { top.min(height) };
     Rect {
         position: LogicalPosition::new(0.0, 0.0).into(),
         size: LogicalSize::new(width, h).into(),
     }
 }
 
-fn content_rect((width, height): (f64, f64)) -> Rect {
+fn content_rect((width, height): (f64, f64), top: f64) -> Rect {
     Rect {
-        position: LogicalPosition::new(0.0, CHROME_HEIGHT).into(),
-        size: LogicalSize::new(width, (height - CHROME_HEIGHT).max(1.0)).into(),
+        position: LogicalPosition::new(0.0, top).into(),
+        size: LogicalSize::new(width, (height - top).max(1.0)).into(),
     }
+}
+
+fn is_http_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 fn is_web_url(url: &str) -> bool {
@@ -965,14 +1261,32 @@ mod tests {
 
     #[test]
     fn content_sits_below_chrome() {
-        let rect = content_rect((1000.0, 700.0));
-        assert_eq!(
-            rect.position,
-            LogicalPosition::new(0.0, CHROME_HEIGHT).into()
-        );
-        assert_eq!(
-            rect.size,
-            LogicalSize::new(1000.0, 700.0 - CHROME_HEIGHT).into()
+        let mut settings = Settings::default();
+        let top = chrome_height(&settings);
+        assert_eq!(top, CHROME_HEIGHT + BOOKMARKS_BAR_HEIGHT);
+        let rect = content_rect((1000.0, 700.0), top);
+        assert_eq!(rect.position, LogicalPosition::new(0.0, top).into());
+        assert_eq!(rect.size, LogicalSize::new(1000.0, 700.0 - top).into());
+        settings.show_bookmarks_bar = false;
+        assert_eq!(chrome_height(&settings), CHROME_HEIGHT);
+    }
+
+    #[test]
+    fn panel_and_bookmark_commands_parse() {
+        let cmd: ChromeCommand =
+            serde_json::from_str(r#"{"cmd":"open-panel","panel":"history"}"#).unwrap();
+        assert!(matches!(
+            cmd,
+            ChromeCommand::OpenPanel {
+                panel: Panel::History
+            }
+        ));
+        let cmd: ChromeCommand =
+            serde_json::from_str(r#"{"cmd":"open-url","url":"https://a.example","new_tab":true}"#)
+                .unwrap();
+        assert!(matches!(cmd, ChromeCommand::OpenUrl { new_tab: true, .. }));
+        assert!(
+            serde_json::from_str::<ChromeCommand>(r#"{"cmd":"open-panel","panel":"x"}"#).is_err()
         );
     }
 

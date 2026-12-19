@@ -16,6 +16,9 @@ pub struct Tab {
     pub asleep: bool,
     /// Sekmenin en son önde olduğu an.
     pub last_active: Instant,
+    /// Gizli sekme: çerez, geçmiş ve oturum kaydı tutulmaz. Hiç uyutulmaz,
+    /// çünkü uyutmak (webview'i kapatmak) içindeki girişleri ve verileri siler.
+    pub private: bool,
 }
 
 #[derive(Debug, Default)]
@@ -32,6 +35,15 @@ impl TabStrip {
 
     /// Listenin sonuna yeni bir sekme ekler.
     pub fn open(&mut self, url: &str, asleep: bool, now: Instant) -> TabId {
+        self.open_with(url, asleep, false, now)
+    }
+
+    /// Gizli sekme açar (uyanık başlar).
+    pub fn open_private(&mut self, url: &str, now: Instant) -> TabId {
+        self.open_with(url, false, true, now)
+    }
+
+    fn open_with(&mut self, url: &str, asleep: bool, private: bool, now: Instant) -> TabId {
         self.next_id += 1;
         let id = self.next_id;
         self.tabs.push(Tab {
@@ -41,6 +53,7 @@ impl TabStrip {
             loading: false,
             asleep,
             last_active: now,
+            private,
         });
         id
     }
@@ -86,13 +99,17 @@ impl TabStrip {
     pub fn idle_tabs(&self, now: Instant, idle: Duration) -> Vec<TabId> {
         self.tabs
             .iter()
-            .filter(|t| Some(t.id) != self.active && !t.asleep)
+            .filter(|t| Some(t.id) != self.active && !t.asleep && !t.private)
             .filter(|t| now.saturating_duration_since(t.last_active) >= idle)
             .map(|t| t.id)
             .collect()
     }
 
-    /// Ön sekme dışındaki tüm uyanık sekmeler.
+    pub fn has_private(&self) -> bool {
+        self.tabs.iter().any(|t| t.private)
+    }
+
+    /// Ön sekme dışındaki tüm uyanık (gizli olmayan) sekmeler.
     pub fn background_awake(&self) -> Vec<TabId> {
         self.idle_tabs(Instant::now(), Duration::ZERO)
     }
@@ -175,6 +192,20 @@ mod tests {
 
         let idle = strip.idle_tabs(later, Duration::from_secs(300));
         assert_eq!(idle, vec![ids[1]]);
+    }
+
+    #[test]
+    fn private_tabs_never_sleep() {
+        let start = Instant::now();
+        let (mut strip, ids) = strip_with(1, start);
+        let private = strip.open_private("https://gizli.example", start);
+        assert!(strip.has_private());
+        let later = start + Duration::from_secs(3600);
+        assert!(strip.idle_tabs(later, Duration::from_secs(60)).is_empty());
+        assert!(strip.background_awake().is_empty());
+        strip.close(private, later);
+        assert!(!strip.has_private());
+        assert_eq!(strip.active(), Some(ids[0]));
     }
 
     #[test]

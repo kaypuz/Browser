@@ -3,6 +3,7 @@
 (() => {
   if (window.top !== window || !window.ipc) return;
   const HANDLE_RELOAD = __HANDLE_RELOAD__;
+  const IS_MAC = /Mac/.test(navigator.platform);
   const send = (message) => {
     try { window.ipc.postMessage(message); } catch (_) { /* sayfa ipc'yi bozmuş olabilir */ }
   };
@@ -12,10 +13,16 @@
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     let action = null;
     if (mod && key === 'Tab') action = e.shiftKey ? 'prev-tab' : 'next-tab';
-    else if (mod && !e.shiftKey && !e.altKey) {
+    else if (mod && e.shiftKey && !e.altKey) {
+      if (key === 'n') action = 'private-tab';
+      else if (key === 'b') action = 'bookmarks-bar';
+      else if (key === 'o') action = 'bookmarks';
+    } else if (mod && !e.altKey) {
       if (key === 't') action = 'new-tab';
       else if (key === 'w') action = 'close-tab';
       else if (key === 'l') action = 'focus-address';
+      else if (key === 'd') action = 'bookmark';
+      else if (key === (IS_MAC ? 'y' : 'h')) action = 'history';
       else if (key === 'r' && HANDLE_RELOAD) action = 'reload';
     } else if (e.altKey && !mod) {
       if (key === 'ArrowLeft') action = 'back';

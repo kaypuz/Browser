@@ -41,6 +41,10 @@ pub struct Settings {
     pub theme: Theme,
     /// Kendi koyu teması olmayan siteleri de karart (koyu temadayken).
     pub force_dark_pages: bool,
+    /// Adres çubuğunun altındaki yer imleri çubuğu.
+    pub show_bookmarks_bar: bool,
+    /// Ziyaret edilen sayfaları geçmişe yaz. Gizli sekmeler hiçbir zaman yazılmaz.
+    pub save_history: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +68,8 @@ impl Default for Settings {
             block_ads: true,
             theme: Theme::System,
             force_dark_pages: false,
+            show_bookmarks_bar: true,
+            save_history: true,
         }
     }
 }
@@ -96,6 +102,8 @@ pub struct Paths {
     pub web_data: PathBuf,
     /// İndirilen reklam listeleri ve derlenmiş kuralları.
     pub ad_lists: PathBuf,
+    pub bookmarks: PathBuf,
+    pub history: PathBuf,
 }
 
 impl Paths {
@@ -111,6 +119,8 @@ impl Paths {
             session: data.join("session.json"),
             web_data: data.join("web"),
             ad_lists: data.join("reklam-engelleyici"),
+            bookmarks: data.join("bookmarks.json"),
+            history: data.join("history.json"),
         }
     }
 }

@@ -6,6 +6,7 @@ mod address;
 mod blocker;
 mod browser;
 mod config;
+mod library;
 mod platform;
 mod tabs;
 

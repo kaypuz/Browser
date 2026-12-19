@@ -50,10 +50,44 @@ ve işlemci kazancını sağlar: reklam betikleri, reklam çerçeveleri ve izlem
   ters çevirerek karartır. Zaten koyu olan sayfalara dokunmaz. Resim ve videolar geri çevrilir ama
   renkleri biraz soluk görünebilir; bu tekniğin bilinen bir yan etkisidir.
 
+## Yer imleri
+
+- Adres çubuğundaki **yıldıza** tıkla ya da **Ctrl+D**'ye bas: sayfa yer imlerine eklenir (tekrar basınca çıkar).
+- Yer imleri adres çubuğunun altındaki **yer imleri çubuğunda** durur. Tıklayınca açılır;
+  orta tık ya da Ctrl+tık yeni sekmede açar. Sırayı sürükleyip bırakarak değiştirebilirsin.
+- Bir yer imine **sağ tıklayınca** ya da **"Tüm yer imleri"** düğmesine basınca yer imleri sayfası açılır:
+  buradan adını değiştirebilir veya silebilirsin. Çubuğa sığmayanlar için "»" düğmesi çıkar.
+- Çubuğu **Ctrl+Shift+B** ile ya da Ayarlar'dan gizleyebilirsin.
+
+## Geçmiş
+
+- Araç çubuğundaki **saat** düğmesi ya da **Ctrl+H** (macOS'ta Cmd+Y) geçmiş sayfasını açar.
+- Gün gün listelenir; başlıkta ya da adreste geçen kelimeyle arayabilirsin.
+- Tek tek silebilir ya da **"Tüm geçmişi sil"** ile hepsini silebilirsin (yanlışlıkla silinmesin
+  diye ikinci kez onay ister).
+- En fazla 5000 adres saklanır; en eskiler kendiliğinden silinir.
+- Ayarlar'dan geçmiş kaydını tamamen kapatabilirsin.
+
+## Gizli sekme
+
+- Sekme çubuğundaki **maske** düğmesi ya da **Ctrl+Shift+N** yeni bir gizli sekme açar.
+  Gizli sekmeler mor maske işaretiyle, adres çubuğunda da **"Gizli"** etiketiyle görünür.
+- Gizli sekmede gezdiğin sayfalar **geçmişe yazılmaz**, sekme **oturuma kaydedilmez**
+  (tarayıcıyı kapatıp açınca geri gelmez).
+- Çerezler ve site verileri diske yazılmaz; normal sekmelerdeki girişlerini de göremez.
+  Gizli sekme kapanınca hepsi silinir.
+- Gizli sekmeden açılan bağlantılar da gizli sekmede açılır.
+- Gizli sekmeler **uyutulmaz**, çünkü uyutmak içindeki girişleri silerdi.
+- Linux ve macOS'ta her gizli sekme birbirinden de ayrıdır: birinde giriş yaptığın site,
+  diğer gizli sekmede giriş yapılmamış görünür. Windows'ta gizli sekmeler kendi aralarında
+  verileri paylaşır ve sonuncusu kapanınca silinir.
+- Gizli mod seni internet sağlayıcından ya da ziyaret ettiğin sitelerden gizlemez; sadece
+  bu bilgisayarda iz bırakmaz. İndirdiğin dosyalar ve eklediğin yer imleri kalır.
+
 ## Kaynak tasarrufu sağlayan özellikler
 
 - **Sekme uyutma:** Arka planda belirli süre (varsayılan 10 dakika) kullanılmayan sekmenin motoru
-  tamamen kapatılır; sadece adresi ve başlığı saklanır. Uyuyan sekme ☾ işaretiyle soluk görünür ve
+  tamamen kapatılır; sadece adresi ve başlığı saklanır. Uyuyan sekme "z" işaretiyle soluk görünür ve
   tıklayınca kaldığı adresten yeniden yüklenir.
 - **Hepsini şimdi uyut:** Araç çubuğundaki "Zz" düğmesi, öndeki dışındaki tüm sekmeleri anında uyutur.
 - **Uyuyarak geri gelen oturum:** Tarayıcıyı kapatıp açınca sekmeler geri gelir ama sadece öndeki yüklenir.
@@ -81,6 +115,11 @@ karşılaştırman en doğrusu.
 | Kısayol | İş |
 |---|---|
 | Ctrl+T | Yeni sekme |
+| Ctrl+Shift+N | Yeni gizli sekme |
+| Ctrl+D | Sayfayı yer imlerine ekle / çıkar |
+| Ctrl+Shift+B | Yer imleri çubuğunu göster / gizle |
+| Ctrl+Shift+O | Tüm yer imleri |
+| Ctrl+H (macOS: Cmd+Y) | Geçmiş |
 | Ctrl+W | Sekmeyi kapat |
 | Ctrl+Tab / Ctrl+Shift+Tab | Sonraki / önceki sekme |
 | Ctrl+L veya F6 | Adres çubuğuna git |
@@ -118,15 +157,15 @@ cargo test -- --ignored        # reklam listesini gerçekten indiren test (inter
 | | Windows | Linux | macOS |
 |---|---|---|---|
 | Ayarlar | `%APPDATA%\hafif\settings.json` | `~/.config/hafif/settings.json` | `~/Library/Application Support/hafif/settings.json` |
-| Oturum, çerezler, reklam listesi | `%LOCALAPPDATA%\hafif\` | `~/.local/share/hafif/` | `~/Library/Application Support/hafif/` |
+| Oturum, yer imleri, geçmiş, çerezler, reklam listesi | `%LOCALAPPDATA%\hafif\` | `~/.local/share/hafif/` | `~/Library/Application Support/hafif/` |
 
 ## Henüz olmayanlar
 
 - Site bazında reklam engelleyici istisnası (şimdilik kalkan tüm siteler için açar/kapatır)
 - Reklam kutularını gizleme (kozmetik filtreler)
-- Yer imleri ve geçmiş sayfası
+- Yer imi klasörleri ve tarayıcılardan yer imi aktarma
+- Adres çubuğunda yazarken geçmişten öneri
 - İndirmeler listesi (şimdilik dosyalar İndirilenler klasörüne iner ve bildirim çıkar)
-- Gizli pencere
 - Eklentiler
 - Açılır pencereler (ör. "Google ile giriş yap") ayrı pencere yerine yeni sekmede açılır;
   bazı giriş akışları bu yüzden çalışmayabilir.
@@ -142,7 +181,8 @@ src/
   adblock.rs     reklam listesi: indirme, ayrıştırma, eşleştirme, WebKit kuralları (test edilir)
   blocker.rs     engelleyiciyi webview'lere bağlar (Linux / macOS / Windows)
   config.rs      ayarlar ve oturum dosyaları (test edilir)
+  library.rs     yer imleri ve geçmiş: ekleme, silme, arama (test edilir)
   platform.rs    Windows / Linux'a özel kaynak ve tema ayarları
-  ui/chrome.html sekme çubuğu, adres çubuğu, ayarlar paneli
+  ui/chrome.html sekme çubuğu, adres ve yer imleri çubuğu; ayarlar, yer imleri, geçmiş sayfaları
   ui/content.js  sayfalara eklenen kısayol ve koyu mod betiği
 ```
