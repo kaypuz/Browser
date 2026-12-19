@@ -1,0 +1,171 @@
+//! Ayarlar ve oturum (açık sekmeler) dosyaları.
+//!
+//! Dosya bozuksa ya da yoksa varsayılanlar kullanılır; tarayıcı hiçbir zaman
+//! bir ayar dosyası yüzünden açılmamazlık etmez.
+
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+const APP_DIR: &str = "hafif";
+
+pub const SEARCH_ENGINES: &[(&str, &str)] = &[
+    ("DuckDuckGo", "https://duckduckgo.com/?q={}"),
+    ("Google", "https://www.google.com/search?q={}"),
+    ("Bing", "https://www.bing.com/search?q={}"),
+    ("Brave Search", "https://search.brave.com/search?q={}"),
+    ("Startpage", "https://www.startpage.com/do/search?q={}"),
+];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// `{}` aranan kelimelerle değiştirilir.
+    pub search_engine: String,
+    /// Arka plandaki sekme kaç dakika sonra uyusun. 0 = uyutma.
+    pub sleep_after_minutes: u32,
+    /// Ekran kartı hızlandırması. Kapatmak VRAM'i neredeyse sıfıra indirir,
+    /// ama video ve animasyonlar işlemciye yüklenir. Yeniden başlatınca geçerli.
+    pub hardware_acceleration: bool,
+    /// Daha az süreç ve önbellek: RAM düşer, geri/ileri biraz yavaşlar.
+    /// Yeniden başlatınca geçerli.
+    pub low_memory_mode: bool,
+    /// Kapatırken açık sekmeleri hatırla. Geri gelen sekmeler uyur durumda açılır.
+    pub restore_session: bool,
+    /// Yeni sekmede açılacak adres. Boşsa sayfa boş açılır (en az RAM).
+    pub new_tab_url: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            search_engine: SEARCH_ENGINES[0].1.to_string(),
+            sleep_after_minutes: 10,
+            hardware_acceleration: true,
+            low_memory_mode: true,
+            restore_session: true,
+            new_tab_url: String::new(),
+        }
+    }
+}
+
+impl Settings {
+    /// Kullanıcıdan gelen değerleri güvenli aralığa çeker.
+    pub fn sanitized(mut self) -> Self {
+        if !self.search_engine.contains("{}") || !self.search_engine.starts_with("http") {
+            self.search_engine = Settings::default().search_engine;
+        }
+        self.sleep_after_minutes = self.sleep_after_minutes.min(24 * 60);
+        self.new_tab_url = self.new_tab_url.trim().to_string();
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Session {
+    pub tabs: Vec<String>,
+    /// `tabs` ile aynı sırada; uyuyan sekmeler açılışta başlıklarıyla görünsün diye.
+    pub titles: Vec<String>,
+    pub active: usize,
+}
+
+pub struct Paths {
+    pub settings: PathBuf,
+    pub session: PathBuf,
+    /// Çerezler, önbellek ve site verileri.
+    pub web_data: PathBuf,
+}
+
+impl Paths {
+    pub fn detect() -> Self {
+        let config = dirs::config_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join(APP_DIR);
+        let data = dirs::data_local_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join(APP_DIR);
+        Self {
+            settings: config.join("settings.json"),
+            session: data.join("session.json"),
+            web_data: data.join("web"),
+        }
+    }
+}
+
+pub fn load<T: Default + for<'de> Deserialize<'de>>(path: &Path) -> T {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Önce geçici dosyaya yazar, sonra yerine taşır; yarım yazılmış dosya kalmaz.
+pub fn save<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, text)?;
+    fs::rename(&tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_fields_fall_back_to_defaults() {
+        let s: Settings = serde_json::from_str(r#"{"sleep_after_minutes": 3}"#).unwrap();
+        assert_eq!(s.sleep_after_minutes, 3);
+        assert_eq!(s.search_engine, Settings::default().search_engine);
+        assert!(s.restore_session);
+    }
+
+    #[test]
+    fn broken_or_missing_file_gives_defaults() {
+        let dir = std::env::temp_dir().join(format!("hafif-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let broken = dir.join("broken.json");
+        fs::write(&broken, "{ bu json değil").unwrap();
+        assert_eq!(load::<Settings>(&broken), Settings::default());
+        assert_eq!(load::<Session>(&dir.join("yok.json")), Session::default());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn save_then_load_round_trips() {
+        let dir = std::env::temp_dir().join(format!("hafif-rt-{}", std::process::id()));
+        let path = dir.join("alt").join("session.json");
+        let session = Session {
+            tabs: vec!["https://a.example".into()],
+            titles: vec!["A".into()],
+            active: 0,
+        };
+        save(&path, &session).unwrap();
+        assert_eq!(load::<Session>(&path), session);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn old_session_files_without_titles_still_load() {
+        let s: Session =
+            serde_json::from_str(r#"{"tabs":["https://a.example"],"active":0}"#).unwrap();
+        assert_eq!(s.tabs.len(), 1);
+        assert!(s.titles.is_empty());
+    }
+
+    #[test]
+    fn sanitize_rejects_bad_search_engine() {
+        let s = Settings {
+            search_engine: "javascript:alert(1)".into(),
+            ..Settings::default()
+        };
+        assert_eq!(
+            s.sanitized().search_engine,
+            Settings::default().search_engine
+        );
+    }
+}

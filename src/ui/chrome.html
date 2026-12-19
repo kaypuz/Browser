@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Hafif</title>
+<style>
+  :root {
+    --bar: #f1f3f4; --strip: #dee1e6; --tab-hover: #e8eaed; --text: #202124; --muted: #5f6368;
+    --field: #ffffff; --field-border: #dadce0; --accent: #1a73e8; --panel: #ffffff; --shadow: rgba(0,0,0,.12);
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bar: #35363a; --strip: #202124; --tab-hover: #2b2c2f; --text: #e8eaed; --muted: #9aa0a6;
+      --field: #202124; --field-border: #5f6368; --accent: #8ab4f8; --panel: #292a2d; --shadow: rgba(0,0,0,.5);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body {
+    font: 13px/1.3 system-ui, -apple-system, "Segoe UI", Ubuntu, Cantarell, sans-serif;
+    color: var(--text); background: var(--bar); user-select: none;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: default; }
+  svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* Sekme çubuğu: 36px */
+  #strip { height: 36px; display: flex; align-items: flex-end; gap: 2px; padding: 0 6px; background: var(--strip); }
+  #tabs { display: flex; flex: 0 1 auto; min-width: 0; gap: 2px; height: 30px; overflow: hidden; }
+  .tab {
+    display: flex; align-items: center; gap: 6px; flex: 0 1 220px; width: 220px; min-width: 44px;
+    height: 30px; padding: 0 6px 0 10px; border-radius: 8px 8px 0 0; color: var(--muted);
+  }
+  .tab:hover { background: var(--tab-hover); }
+  .tab.active { background: var(--bar); color: var(--text); }
+  .tab.asleep .title { opacity: .55; font-style: italic; }
+  .tab .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .tab .state { width: 10px; height: 10px; flex: none; display: grid; place-items: center; }
+  .tab .state.loading::before {
+    content: ""; width: 8px; height: 8px; border-radius: 50%;
+    border: 2px solid var(--accent); border-right-color: transparent; animation: spin .8s linear infinite;
+  }
+  .tab .state.asleep::before { content: "☾"; font-size: 11px; line-height: 1; }
+  .tab .close { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+  .tab .close svg { width: 10px; height: 10px; }
+  .tab .close:hover { background: var(--field-border); }
+  #new-tab { width: 28px; height: 28px; margin-bottom: 1px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+  #new-tab:hover { background: var(--tab-hover); }
+  #drag { flex: 1; height: 100%; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Araç çubuğu: 40px (toplam 76px = CHROME_HEIGHT) */
+  #toolbar { height: 40px; display: flex; align-items: center; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--field-border); }
+  .icon { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+  .icon:hover { background: var(--tab-hover); }
+  .icon:focus-visible, .tab:focus-visible, #new-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #address {
+    flex: 1; min-width: 0; height: 30px; margin: 0 6px; padding: 0 14px; border-radius: 15px;
+    border: 1px solid transparent; background: var(--field); color: var(--text); font: inherit; outline: none;
+    user-select: text;
+  }
+  #address:focus { border-color: var(--accent); }
+
+  #toast {
+    position: fixed; right: 8px; top: 4px; max-width: 45%; padding: 5px 12px; border-radius: 6px;
+    background: var(--text); color: var(--bar); opacity: 0; transition: opacity .15s; pointer-events: none;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #toast.show { opacity: 1; }
+
+  /* Ayarlar: arayüz tüm pencereyi kaplar */
+  #settings { display: none; height: calc(100% - 76px); overflow: auto; background: var(--strip); padding: 24px; }
+  body.settings-open #settings { display: block; }
+  .panel { max-width: 560px; margin: 0 auto; background: var(--panel); border-radius: 12px; padding: 24px; box-shadow: 0 1px 3px var(--shadow); user-select: text; }
+  .panel h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
+  .panel > p { margin: 0 0 20px; color: var(--muted); }
+  .row { display: grid; gap: 4px; margin-bottom: 18px; }
+  .row label { font-weight: 600; }
+  .row .hint { color: var(--muted); font-size: 12px; }
+  .row select, .row input[type=text] {
+    height: 32px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--field-border);
+    background: var(--field); color: var(--text); font: inherit;
+  }
+  .check { display: flex; gap: 10px; align-items: flex-start; }
+  .check input { margin: 2px 0 0; width: 16px; height: 16px; accent-color: var(--accent); flex: none; }
+  #restart { display: none; padding: 10px 12px; border-radius: 6px; background: var(--tab-hover); margin-bottom: 18px; }
+  #restart.show { display: block; }
+  .actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .actions button { height: 32px; padding: 0 16px; border-radius: 6px; border: 1px solid var(--field-border); }
+  .actions .primary { background: var(--accent); border-color: var(--accent); color: var(--panel); font-weight: 600; }
+</style>
+</head>
+<body>
+  <div id="strip">
+    <div id="tabs" role="tablist" aria-label="Sekmeler"></div>
+    <button id="new-tab" title="Yeni sekme (Ctrl+T)" aria-label="Yeni sekme">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <div id="drag"></div>
+  </div>
+
+  <div id="toolbar">
+    <button class="icon" id="back" title="Geri (Alt+Sol)" aria-label="Geri"><svg viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></button>
+    <button class="icon" id="forward" title="İleri (Alt+Sağ)" aria-label="İleri"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg></button>
+    <button class="icon" id="reload" title="Yenile (F5)" aria-label="Yenile">
+      <svg viewBox="0 0 24 24" id="reload-icon"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+      <svg viewBox="0 0 24 24" id="stop-icon" style="display:none"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+    <input id="address" type="text" spellcheck="false" autocomplete="off"
+           placeholder="Ara veya adres yaz" aria-label="Adres ve arama çubuğu">
+    <button class="icon" id="sleep" title="Arka plandaki sekmeleri uyut (RAM boşaltır)" aria-label="Arka plandaki sekmeleri uyut">
+      <svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+    </button>
+    <button class="icon" id="settings-button" title="Ayarlar" aria-label="Ayarlar">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
+  </div>
+
+  <div id="settings">
+    <form class="panel" id="settings-form">
+      <h1>Ayarlar</h1>
+      <p>Hafif, kullanmadığın sekmeleri uyutarak RAM ve ekran kartı belleğini boşaltır.</p>
+
+      <div class="row">
+        <label for="s-engine">Arama motoru</label>
+        <select id="s-engine"></select>
+      </div>
+
+      <div class="row">
+        <label for="s-sleep">Arka plandaki sekmeyi uyut</label>
+        <select id="s-sleep">
+          <option value="0">Hiçbir zaman</option>
+          <option value="1">1 dakika sonra</option>
+          <option value="5">5 dakika sonra</option>
+          <option value="10">10 dakika sonra</option>
+          <option value="30">30 dakika sonra</option>
+          <option value="60">1 saat sonra</option>
+        </select>
+        <span class="hint">Uyuyan sekme hiç RAM kullanmaz; tıklayınca kaldığı adresten yeniden yüklenir.</span>
+      </div>
+
+      <div class="row">
+        <label for="s-newtab">Yeni sekme sayfası</label>
+        <input id="s-newtab" type="text" spellcheck="false" placeholder="Boş bırakırsan boş sayfa açılır">
+      </div>
+
+      <div class="row check">
+        <input id="s-restore" type="checkbox">
+        <div><label for="s-restore">Kapatırken açık sekmeleri hatırla</label>
+          <div class="hint">Geri gelen sekmeler uyur durumda açılır, yani açılışta RAM harcamaz.</div></div>
+      </div>
+
+      <div class="row check">
+        <input id="s-lowmem" type="checkbox">
+        <div><label for="s-lowmem">Düşük bellek modu</label>
+          <div class="hint">Daha az arka plan süreci ve önbellek. Geri/ileri tuşları biraz yavaşlayabilir.</div></div>
+      </div>
+
+      <div class="row check">
+        <input id="s-gpu" type="checkbox">
+        <div><label for="s-gpu">Ekran kartı hızlandırması</label>
+          <div class="hint">Kapatırsan ekran kartı belleği (VRAM) neredeyse hiç kullanılmaz; ama video ve animasyonlar işlemciye yüklenir.</div></div>
+      </div>
+
+      <div id="restart">Düşük bellek modu ve ekran kartı ayarı, tarayıcıyı kapatıp açınca geçerli olur.</div>
+
+      <div class="actions">
+        <button type="button" id="settings-close">Kapat</button>
+        <button type="submit" class="primary">Kaydet</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="toast" role="status"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const send = (cmd, extra = {}) => window.ipc.postMessage(JSON.stringify({ cmd, ...extra }));
+  const address = $('address');
+  let state = { tabs: [], active: null, settings: {}, engines: [], restart_needed: false };
+  let settingsOpen = false;
+
+  const activeTab = () => state.tabs.find((t) => t.id === state.active);
+  const shownUrl = (url) => (!url || url === 'about:blank' ? '' : url);
+  const tabLabel = (t) => t.title || shownUrl(t.url) || 'Yeni sekme';
+
+  function renderTabs() {
+    const box = $('tabs');
+    box.replaceChildren();
+    for (const t of state.tabs) {
+      const el = document.createElement('div');
+      el.className = 'tab' + (t.id === state.active ? ' active' : '') + (t.asleep ? ' asleep' : '');
+      el.setAttribute('role', 'tab');
+      el.setAttribute('aria-selected', String(t.id === state.active));
+      el.tabIndex = 0;
+      el.title = tabLabel(t) + (t.asleep ? ' (uyuyor)' : '') + (shownUrl(t.url) ? '\n' + t.url : '');
+
+      const dot = document.createElement('span');
+      dot.className = 'state' + (t.loading ? ' loading' : t.asleep ? ' asleep' : '');
+      const title = document.createElement('span');
+      title.className = 'title';
+      title.textContent = tabLabel(t);
+      const close = document.createElement('button');
+      close.className = 'close';
+      close.title = 'Sekmeyi kapat (Ctrl+W)';
+      close.setAttribute('aria-label', 'Sekmeyi kapat');
+      close.innerHTML = '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+      close.addEventListener('click', (e) => { e.stopPropagation(); send('close-tab', { id: t.id }); });
+
+      el.append(dot, title, close);
+      el.addEventListener('mousedown', (e) => {
+        if (e.button === 1) { e.preventDefault(); send('close-tab', { id: t.id }); }
+      });
+      el.addEventListener('click', () => send('activate', { id: t.id }));
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); send('activate', { id: t.id }); }
+      });
+      box.append(el);
+    }
+  }
+
+  function renderToolbar() {
+    const tab = activeTab();
+    if (document.activeElement !== address) address.value = tab ? shownUrl(tab.url) : '';
+    const loading = !!(tab && tab.loading);
+    $('reload-icon').style.display = loading ? 'none' : '';
+    $('stop-icon').style.display = loading ? '' : 'none';
+    $('reload').title = loading ? 'Durdur' : 'Yenile (F5)';
+    $('reload').setAttribute('aria-label', loading ? 'Durdur' : 'Yenile');
+    const awakeBackground = state.tabs.filter((t) => t.id !== state.active && !t.asleep).length;
+    $('sleep').disabled = awakeBackground === 0;
+    $('sleep').style.opacity = awakeBackground === 0 ? '.4' : '1';
+  }
+
+  function fillSettings() {
+    const s = state.settings;
+    const engine = $('s-engine');
+    engine.replaceChildren(...state.engines.map((e) => new Option(e.name, e.url)));
+    if (!state.engines.some((e) => e.url === s.search_engine)) engine.append(new Option('Özel', s.search_engine));
+    engine.value = s.search_engine;
+    const sleep = $('s-sleep');
+    if (![...sleep.options].some((o) => Number(o.value) === s.sleep_after_minutes)) {
+      sleep.append(new Option(`${s.sleep_after_minutes} dakika sonra`, String(s.sleep_after_minutes)));
+    }
+    sleep.value = String(s.sleep_after_minutes);
+    $('s-newtab').value = s.new_tab_url || '';
+    $('s-restore').checked = s.restore_session;
+    $('s-lowmem').checked = s.low_memory_mode;
+    $('s-gpu').checked = s.hardware_acceleration;
+  }
+
+  function setSettingsOpen(open) {
+    settingsOpen = open;
+    document.body.classList.toggle('settings-open', open);
+    if (open) { fillSettings(); $('s-engine').focus(); }
+    send(open ? 'open-settings' : 'close-settings');
+  }
+
+  let toastTimer = 0;
+  window.hafif = {
+    render(next) {
+      state = next;
+      renderTabs();
+      renderToolbar();
+      $('restart').classList.toggle('show', state.restart_needed);
+    },
+    focusAddress() {
+      address.focus();
+      address.select();
+    },
+    toast(text) {
+      const el = $('toast');
+      el.textContent = text;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 3500);
+    },
+  };
+
+  $('new-tab').addEventListener('click', () => send('new-tab'));
+  $('drag').addEventListener('dblclick', () => send('new-tab'));
+  $('back').addEventListener('click', () => send('back'));
+  $('forward').addEventListener('click', () => send('forward'));
+  $('reload').addEventListener('click', () => send(activeTab()?.loading ? 'stop' : 'reload'));
+  $('sleep').addEventListener('click', () => send('sleep-background'));
+  $('settings-button').addEventListener('click', () => setSettingsOpen(!settingsOpen));
+  $('settings-close').addEventListener('click', () => setSettingsOpen(false));
+
+  address.addEventListener('focus', () => address.select());
+  address.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (settingsOpen) setSettingsOpen(false);
+      send('navigate', { input: address.value });
+      address.blur();
+    } else if (e.key === 'Escape') {
+      address.value = shownUrl(activeTab()?.url);
+      address.select();
+    }
+  });
+
+  $('settings-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    send('save-settings', {
+      settings: {
+        search_engine: $('s-engine').value,
+        sleep_after_minutes: Number($('s-sleep').value),
+        new_tab_url: $('s-newtab').value,
+        restore_session: $('s-restore').checked,
+        low_memory_mode: $('s-lowmem').checked,
+        hardware_acceleration: $('s-gpu').checked,
+      },
+    });
+  });
+
+  // Odak arayüzdeyken de kısayollar çalışsın.
+  window.addEventListener('keydown', (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    let handled = true;
+    if (mod && key === 'Tab') send(e.shiftKey ? 'prev-tab' : 'next-tab');
+    else if (mod && key === 't') send('new-tab');
+    else if (mod && key === 'w' && state.active != null) send('close-tab', { id: state.active });
+    else if ((mod && key === 'l') || key === 'F6') window.hafif.focusAddress();
+    else if ((mod && key === 'r') || key === 'F5') send('reload');
+    else if (key === 'Escape' && settingsOpen) setSettingsOpen(false);
+    else handled = false;
+    if (handled) e.preventDefault();
+  });
+  window.addEventListener('contextmenu', (e) => { if (e.target !== address) e.preventDefault(); });
+
+  send('ready');
+})();
+</script>
+</body>
+</html>

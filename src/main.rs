@@ -1,0 +1,60 @@
+// Windows'ta sürüm derlemesinde arkada konsol penceresi açılmasın.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod address;
+mod browser;
+mod config;
+mod platform;
+mod tabs;
+
+use browser::{Browser, UserEvent};
+use tao::dpi::LogicalSize;
+use tao::event::{Event, StartCause, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::window::WindowBuilder;
+
+fn main() {
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let window = WindowBuilder::new()
+        .with_title("Hafif")
+        .with_inner_size(LogicalSize::new(1200.0, 800.0))
+        .with_min_inner_size(LogicalSize::new(480.0, 320.0))
+        .build(&event_loop)
+        .expect("pencere açılamadı");
+
+    let mut browser = match Browser::new(window, event_loop.create_proxy()) {
+        Ok(browser) => browser,
+        Err(err) => {
+            eprintln!("hafif: tarayıcı motoru başlatılamadı: {err}");
+            #[cfg(windows)]
+            eprintln!(
+                "Microsoft Edge WebView2 Runtime kurulu olmalı: https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+            );
+            #[cfg(target_os = "linux")]
+            eprintln!(
+                "WebKitGTK 4.1 kurulu olmalı (Ubuntu/Debian: sudo apt install libwebkit2gtk-4.1-0)"
+            );
+            std::process::exit(1);
+        }
+    };
+
+    event_loop.run(move |event, _, control_flow| {
+        match event {
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => browser.tick(),
+            Event::WindowEvent { event, .. } => match event {
+                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                    browser.layout()
+                }
+                WindowEvent::CloseRequested => {
+                    browser.shutdown();
+                    *control_flow = ControlFlow::Exit;
+                    return;
+                }
+                _ => {}
+            },
+            Event::UserEvent(event) => browser.handle(event),
+            _ => {}
+        }
+        *control_flow = ControlFlow::WaitUntil(browser.next_tick());
+    });
+}
