@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Hafif: yuvarlak köşeli zemin üzerinde beyaz bir tüy. -->
+  <defs>
+    <linearGradient id="zemin" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2fd0b5"/>
+      <stop offset="1" stop-color="#1a5fe0"/>
+    </linearGradient>
+    <mask id="oyuk" maskUnits="userSpaceOnUse" x="-300" y="-300" width="600" height="600">
+      <rect x="-300" y="-300" width="600" height="600" fill="#fff"/>
+      <!-- tüyün ortasındaki sap -->
+      <path d="M1,-172 Q7,-10 1,152" fill="none" stroke="#000" stroke-width="8" stroke-linecap="round"/>
+      <!-- kenardaki çentikler -->
+      <g stroke="#000" stroke-width="9" stroke-linecap="round">
+        <path d="M84,-92 L36,-62"/>
+        <path d="M86,6 L44,30"/>
+        <path d="M-74,-40 L-34,-14"/>
+        <path d="M-70,58 L-34,80"/>
+      </g>
+    </mask>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#zemin)"/>
+  <g transform="translate(258 262) rotate(40) scale(0.94)">
+    <path mask="url(#oyuk)" fill="#fff"
+          d="M2,-206 C30,-176 74,-114 82,-34 C88,40 58,112 6,152 L-4,152 C-48,120 -72,62 -68,-8 C-64,-92 -30,-166 2,-206 Z"/>
+    <path d="M1,148 Q-1,184 -4,218" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round"/>
+  </g>
+</svg>

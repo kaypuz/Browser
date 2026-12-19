@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/hafif-256.png" width="128" alt="Hafif logosu: beyaz bir tüy"></p>
+
 # Hafif
 
 Rust ile yazılmış, az RAM ve az ekran kartı belleği (VRAM) kullanmaya odaklanan bir web tarayıcısı.
@@ -187,7 +189,9 @@ src/
   library.rs     yer imleri ve geçmiş: ekleme, silme, arama (test edilir)
   platform.rs    Windows / Linux'a özel kaynak ve tema ayarları
   ui/chrome.html sekme çubuğu, adres ve yer imleri çubuğu; ayarlar, yer imleri, geçmiş sayfaları
-  ui/content.js  sayfalara eklenen kısayol ve koyu mod betiği
+  ui/content.js  sayfalara eklenen kısayol, koyu mod ve reklam kutusu gizleme betiği
+assets/          logo (hafif.svg) ve ondan üretilen simgeler
+build.rs         Windows'ta simgeyi .exe'ye gömer
 ```
 
 ## Hafif'i indir

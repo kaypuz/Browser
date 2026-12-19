@@ -14,7 +14,7 @@ use browser::{Browser, UserEvent};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
-use tao::window::WindowBuilder;
+use tao::window::{Icon, WindowBuilder};
 
 fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -22,6 +22,7 @@ fn main() {
         .with_title("Hafif")
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
         .with_min_inner_size(LogicalSize::new(480.0, 320.0))
+        .with_window_icon(window_icon())
         .build(&event_loop)
         .expect("pencere açılamadı");
 
@@ -62,4 +63,21 @@ fn main() {
         }
         *control_flow = ControlFlow::WaitUntil(browser.next_tick());
     });
+}
+
+/// Pencere ve görev çubuğu simgesi. macOS'ta simgeyi uygulama paketi belirler.
+fn window_icon() -> Option<Icon> {
+    #[cfg(windows)]
+    {
+        // build.rs'in .exe'ye gömdüğü simge (1 numaralı kaynak); her boyutu içerir.
+        use tao::platform::windows::IconExtWindows;
+        Icon::from_resource(1, None).ok()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let rgba = include_bytes!("../assets/hafif-128.rgba");
+        Icon::from_rgba(rgba.to_vec(), 128, 128).ok()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    None
 }

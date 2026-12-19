@@ -44,3 +44,7 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = [
 lto = true
 codegen-units = 1
 strip = true
+
+# .exe dosyasının simgesi (sadece Windows'ta derlerken).
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1.34"
