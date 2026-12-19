@@ -396,15 +396,64 @@ mod windows {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2, ICoreWebView2_22,
     };
-    use webview2_com::{WebResourceRequestedEventHandler, take_pwstr};
-    use windows_core::{HSTRING, PWSTR};
+    use webview2_com::{
+        NavigationStartingEventHandler, WebResourceRequestedEventHandler, take_pwstr,
+    };
+    use windows_core::{HSTRING, Interface, PWSTR};
     use wry::{WebView, WebViewExtWindows};
+
+    /// Sekmenin şu an gösterdiği sayfanın adresi (birinci/üçüncü taraf ayrımı için).
+    unsafe fn page_url(webview: &ICoreWebView2) -> windows_core::Result<String> {
+        let mut source = PWSTR::null();
+        unsafe { webview.Source(&mut source)? };
+        Ok(take_pwstr(source))
+    }
 
     pub fn attach(view: &WebView, inner: Rc<Inner>) {
         let webview = view.webview();
         let environment = view.environment();
-        let handler = WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
+
+        // 1) Alt kaynaklar: betik, resim, xhr, ... Engellenene 403 cevabı verilir.
+        let resources = {
+            let inner = inner.clone();
+            WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
+                let (Some(sender), Some(args)) = (sender, args) else {
+                    return Ok(());
+                };
+                if !inner.enabled.get() {
+                    return Ok(());
+                }
+                unsafe {
+                    let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
+                    args.ResourceContext(&mut context)?;
+                    // Sayfa gezintileri burada engellenmez: kullanıcının açtığı sayfa
+                    // hiçbir zaman engellenmemeli. Reklam çerçeveleri aşağıda (2) yakalanır.
+                    if context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT {
+                        return Ok(());
+                    }
+                    let mut uri = PWSTR::null();
+                    args.Request()?.Uri(&mut uri)?;
+                    let uri = take_pwstr(uri);
+                    let page = page_url(&sender)?;
+                    if inner.list.borrow().blocks(&uri, &page) {
+                        let response = environment.CreateWebResourceResponse(
+                            None,
+                            403,
+                            &HSTRING::from("Blocked"),
+                            &HSTRING::new(),
+                        )?;
+                        args.SetResponse(&response)?;
+                    }
+                }
+                Ok(())
+            }))
+        };
+
+        // 2) Sayfaya gömülü çerçeveler (iframe). Reklamların çoğu böyle gelir:
+        // çerçevenin kendisi reklam sunucusundaysa hiç açılmaz.
+        let frames = NavigationStartingEventHandler::create(Box::new(move |sender, args| {
             let (Some(sender), Some(args)) = (sender, args) else {
                 return Ok(());
             };
@@ -412,42 +461,36 @@ mod windows {
                 return Ok(());
             }
             unsafe {
-                let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
-                args.ResourceContext(&mut context)?;
-                // Sayfa ve çerçeve gezintilerine dokunulmaz; sadece alt kaynaklar
-                // (betik, resim, xhr, ...) engellenir.
-                if context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT {
-                    return Ok(());
-                }
                 let mut uri = PWSTR::null();
-                args.Request()?.Uri(&mut uri)?;
+                args.Uri(&mut uri)?;
                 let uri = take_pwstr(uri);
-                let mut source = PWSTR::null();
-                sender.Source(&mut source)?;
-                let page = take_pwstr(source);
+                let page = page_url(&sender)?;
                 if inner.list.borrow().blocks(&uri, &page) {
-                    let response = environment.CreateWebResourceResponse(
-                        None,
-                        403,
-                        &HSTRING::from("Blocked"),
-                        &HSTRING::new(),
-                    )?;
-                    args.SetResponse(&response)?;
+                    args.SetCancel(true)?;
                 }
             }
             Ok(())
         }));
+
         unsafe {
-            if webview
-                .AddWebResourceRequestedFilter(
+            // Eski WebView2 sürümleri yalnızca ana sayfanın isteklerini bildirir;
+            // yenileri (ICoreWebView2_22) çerçevelerin içinden gelenleri de.
+            let filtered = match webview.cast::<ICoreWebView2_22>() {
+                Ok(webview22) => webview22.AddWebResourceRequestedFilterWithRequestSourceKinds(
                     &HSTRING::from("*"),
                     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-                )
-                .is_ok()
-            {
-                let mut token = 0i64;
-                let _ = webview.add_WebResourceRequested(&handler, &mut token);
+                    COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+                ),
+                Err(_) => webview.AddWebResourceRequestedFilter(
+                    &HSTRING::from("*"),
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                ),
+            };
+            let mut token = 0i64;
+            if filtered.is_ok() {
+                let _ = webview.add_WebResourceRequested(&resources, &mut token);
             }
+            let _ = webview.add_FrameNavigationStarting(&frames, &mut token);
         }
     }
 }
