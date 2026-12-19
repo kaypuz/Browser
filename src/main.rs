@@ -1,7 +1,9 @@
 // Windows'ta sürüm derlemesinde arkada konsol penceresi açılmasın.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod adblock;
 mod address;
+mod blocker;
 mod browser;
 mod config;
 mod platform;
@@ -45,6 +47,8 @@ fn main() {
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                     browser.layout()
                 }
+                // Sistem teması değişti ("Sistem" seçiliyken arayüz ve sitelere yansısın).
+                WindowEvent::ThemeChanged(_) => browser.refresh_theme(),
                 WindowEvent::CloseRequested => {
                     browser.shutdown();
                     *control_flow = ControlFlow::Exit;

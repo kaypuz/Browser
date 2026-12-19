@@ -7,14 +7,16 @@
 //!   sadece adresi ve başlığı saklanır. Tıklanınca kaldığı adresten yeniden açılır.
 //! - Önceki oturumdan geri gelen sekmeler uyur durumda başlar.
 
+use crate::adblock::{self, ListInfo, ListStore};
 use crate::address;
-use crate::config::{self, Paths, SEARCH_ENGINES, Session, Settings};
+use crate::blocker::AdBlocker;
+use crate::config::{self, Paths, SEARCH_ENGINES, Session, Settings, Theme};
 use crate::platform;
 use crate::tabs::{TabId, TabStrip};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tao::event_loop::EventLoopProxy;
 use tao::window::Window;
 use wry::dpi::{LogicalPosition, LogicalSize};
@@ -23,6 +25,8 @@ use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBu
 /// Sekme çubuğu + araç çubuğu yüksekliği (mantıksal piksel). `ui/chrome.html` ile aynı olmalı.
 const CHROME_HEIGHT: f64 = 76.0;
 const TICK_EVERY: Duration = Duration::from_secs(30);
+/// Reklam listesi indirilemezse bu süre geçmeden yeniden denenmez.
+const AD_LIST_RETRY: Duration = Duration::from_secs(60 * 60);
 /// Bir sayfanın art arda sekme açarak tarayıcıyı boğmasını engeller.
 const MIN_GAP_BETWEEN_PAGE_OPENED_TABS: Duration = Duration::from_millis(400);
 const BLANK: &str = "about:blank";
@@ -52,6 +56,10 @@ pub enum UserEvent {
         path: Option<PathBuf>,
         success: bool,
     },
+    /// Arka plandaki indirme bitti.
+    AdListDownloaded(Result<(Vec<String>, ListInfo), String>),
+    /// Reklam kuralları derlendi (ya da derlenemedi).
+    AdRulesReady(bool),
 }
 
 /// Arayüzden (chrome.html) gelen komutlar.
@@ -74,6 +82,9 @@ enum ChromeCommand {
     OpenSettings,
     CloseSettings,
     SaveSettings { settings: Settings },
+    ToggleAdBlock,
+    UpdateAdList,
+    ToggleDark,
 }
 
 #[derive(Serialize)]
@@ -92,6 +103,19 @@ struct ChromeState<'a> {
     settings: &'a Settings,
     engines: Vec<Engine<'a>>,
     restart_needed: bool,
+    /// Şu an koyu tema mı görünüyor (sistem ayarı dahil).
+    dark: bool,
+    adblock: AdBlockView,
+}
+
+#[derive(Serialize)]
+struct AdBlockView {
+    enabled: bool,
+    ready: bool,
+    domains: usize,
+    /// Unix saniyesi; 0 = sadece yerleşik liste.
+    updated: u64,
+    updating: bool,
 }
 
 #[derive(Serialize)]
@@ -160,6 +184,13 @@ pub struct Browser {
     session_dirty: bool,
     next_tick: Instant,
     last_page_opened_tab: Option<Instant>,
+    blocker: AdBlocker,
+    ad_store: ListStore,
+    ad_info: ListInfo,
+    ad_updating: bool,
+    /// Kullanıcı "şimdi güncelle" dediyse sonucu bildirilir.
+    ad_update_manual: bool,
+    ad_last_attempt: Option<Instant>,
 }
 
 impl Browser {
@@ -167,6 +198,7 @@ impl Browser {
         let paths = Paths::detect();
         let settings: Settings = config::load::<Settings>(&paths.settings).sanitized();
         let host = Host::new(window);
+        platform::set_window_theme(&host.window, settings.theme);
         let mut context = WebContext::new(Some(paths.web_data.clone()));
 
         let chrome = {
@@ -185,11 +217,20 @@ impl Browser {
             chrome
         };
 
+        let ad_store = ListStore::new(paths.ad_lists.clone());
+        let blocker = AdBlocker::new(settings.block_ads, ad_store.compiled_dir());
+
         let mut browser = Self {
             host,
             context,
             proxy,
             paths,
+            blocker,
+            ad_store,
+            ad_info: ListInfo::default(),
+            ad_updating: false,
+            ad_update_manual: false,
+            ad_last_attempt: None,
             startup_settings: settings.clone(),
             settings,
             chrome,
@@ -200,8 +241,131 @@ impl Browser {
             next_tick: Instant::now() + TICK_EVERY,
             last_page_opened_tab: None,
         };
+        browser.load_ad_list();
         browser.restore_or_start();
         Ok(browser)
+    }
+
+    /// Diskteki (yoksa yerleşik) listeyi kullanmaya başlar; eskiyse yenisini indirir.
+    fn load_ad_list(&mut self) {
+        let (domains, info) = self.ad_store.load();
+        self.use_ad_list(domains, info);
+        if self.ad_info.is_stale(SystemTime::now()) {
+            self.start_ad_download(false);
+        }
+    }
+
+    fn use_ad_list(&mut self, domains: Vec<String>, info: ListInfo) {
+        self.ad_info = info;
+        let proxy = self.proxy.clone();
+        self.blocker.set_list(domains, info, move |ok| {
+            let _ = proxy.send_event(UserEvent::AdRulesReady(ok));
+        });
+    }
+
+    fn start_ad_download(&mut self, manual: bool) {
+        self.ad_update_manual |= manual;
+        if self.ad_updating {
+            return;
+        }
+        self.ad_updating = true;
+        self.ad_last_attempt = Some(Instant::now());
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let _ = proxy.send_event(UserEvent::AdListDownloaded(adblock::download()));
+        });
+        self.render();
+    }
+
+    fn on_ad_list_downloaded(&mut self, result: Result<(Vec<String>, ListInfo), String>) {
+        self.ad_updating = false;
+        let manual = std::mem::take(&mut self.ad_update_manual);
+        match result {
+            Ok((domains, info)) => {
+                if let Err(err) = self.ad_store.save(&domains, &info) {
+                    eprintln!("hafif: reklam listesi kaydedilemedi: {err}");
+                }
+                if manual {
+                    self.chrome_call(
+                        "toast",
+                        &format!("Reklam listesi güncellendi: {} alan adı", info.count),
+                    );
+                }
+                self.use_ad_list(domains, info);
+            }
+            Err(err) => {
+                eprintln!("hafif: reklam listesi indirilemedi: {err}");
+                if manual {
+                    self.chrome_call(
+                        "toast",
+                        "Reklam listesi indirilemedi; eski liste kullanılıyor",
+                    );
+                }
+            }
+        }
+        self.render();
+    }
+
+    fn on_ad_rules_ready(&mut self, ok: bool) {
+        if !ok {
+            self.chrome_call("toast", "Reklam kuralları hazırlanamadı");
+        }
+        for view in self.views.values() {
+            self.blocker.apply(view);
+        }
+        self.render();
+    }
+
+    fn set_ad_block(&mut self, enabled: bool) {
+        self.settings.block_ads = enabled;
+        self.blocker.set_enabled(enabled);
+        for view in self.views.values() {
+            self.blocker.apply(view);
+        }
+    }
+
+    /// Şu an koyu tema mı geçerli? "Sistem" seçiliyse pencerenin bildirdiğine bakılır.
+    fn is_dark(&self) -> bool {
+        match self.settings.theme {
+            Theme::Dark => true,
+            Theme::Light => false,
+            Theme::System => self.host.window.theme() == tao::window::Theme::Dark,
+        }
+    }
+
+    fn force_dark_now(&self) -> bool {
+        self.settings.force_dark_pages && self.is_dark()
+    }
+
+    /// Tema ayarı değişti: pencereye, arayüze ve açık sekmelere uygular.
+    fn apply_theme(&self) {
+        platform::set_window_theme(&self.host.window, self.settings.theme);
+        self.refresh_theme();
+    }
+
+    /// Pencerenin teması değişti (sistemden ya da `apply_theme`'den). Burada pencereye
+    /// tekrar tema verilmez: Linux'ta bu yeni bir değişiklik olayı doğurur ve döngüye girer.
+    pub fn refresh_theme(&self) {
+        platform::set_view_theme(&self.chrome, self.settings.theme);
+        let js = format!(
+            "window.__hafifKoyu && window.__hafifKoyu({})",
+            self.force_dark_now()
+        );
+        for view in self.views.values() {
+            platform::set_view_theme(view, self.settings.theme);
+            let _ = view.evaluate_script(&js);
+        }
+        self.render();
+    }
+
+    fn save_settings(&self) -> bool {
+        match config::save(&self.paths.settings, &self.settings) {
+            Ok(()) => true,
+            Err(err) => {
+                self.chrome_call("toast", &format!("Ayarlar kaydedilemedi: {err}"));
+                false
+            }
+        }
     }
 
     fn restore_or_start(&mut self) {
@@ -252,6 +416,12 @@ impl Browser {
         if self.session_dirty {
             self.save_session();
         }
+        let may_retry = self
+            .ad_last_attempt
+            .is_none_or(|last| now.duration_since(last) >= AD_LIST_RETRY);
+        if may_retry && self.ad_info.is_stale(SystemTime::now()) {
+            self.start_ad_download(false);
+        }
     }
 
     pub fn layout(&self) {
@@ -276,10 +446,27 @@ impl Browser {
             },
             UserEvent::Content { tab, message } => self.on_content(tab, &message),
             UserEvent::PageLoad { tab, started, url } => {
+                // Yeni webview önce boş sayfayla açılır (engelleyici bağlansın diye);
+                // o ara adımın sekmenin adresini ezmesine izin verilmez.
+                let interim_blank = url == BLANK
+                    && self
+                        .tabs
+                        .get(tab)
+                        .is_some_and(|t| t.url != BLANK && !t.url.is_empty());
+                if interim_blank {
+                    return;
+                }
                 if let Some(t) = self.tabs.get_mut(tab) {
                     t.loading = started;
                     t.url = url;
                     self.session_dirty = true;
+                }
+                // Sayfa betiği sekme açılırkenki ayarla oluşur; her yeni sayfada güncelini bildir.
+                if let Some(view) = self.views.get(&tab) {
+                    let _ = view.evaluate_script(&format!(
+                        "window.__hafifKoyu && window.__hafifKoyu({})",
+                        self.force_dark_now()
+                    ));
                 }
                 self.render();
             }
@@ -310,6 +497,8 @@ impl Browser {
                 };
                 self.chrome_call("toast", &text);
             }
+            UserEvent::AdListDownloaded(result) => self.on_ad_list_downloaded(result),
+            UserEvent::AdRulesReady(ok) => self.on_ad_rules_ready(ok),
         }
     }
 
@@ -339,14 +528,43 @@ impl Browser {
             ChromeCommand::OpenSettings => self.set_settings_open(true),
             ChromeCommand::CloseSettings => self.set_settings_open(false),
             ChromeCommand::SaveSettings { settings } => {
-                self.settings = settings.sanitized();
-                if let Err(err) = config::save(&self.paths.settings, &self.settings) {
-                    self.chrome_call("toast", &format!("Ayarlar kaydedilemedi: {err}"));
-                } else {
+                let previous = std::mem::replace(&mut self.settings, settings.sanitized());
+                if previous.block_ads != self.settings.block_ads {
+                    self.set_ad_block(self.settings.block_ads);
+                }
+                if previous.theme != self.settings.theme
+                    || previous.force_dark_pages != self.settings.force_dark_pages
+                {
+                    self.apply_theme();
+                }
+                if self.save_settings() {
                     self.chrome_call("toast", "Ayarlar kaydedildi");
                 }
                 self.session_dirty = true;
                 self.render();
+            }
+            ChromeCommand::ToggleAdBlock => {
+                self.set_ad_block(!self.settings.block_ads);
+                self.save_settings();
+                let text = if self.settings.block_ads {
+                    "Reklam engelleyici açık"
+                } else {
+                    "Reklam engelleyici kapalı"
+                };
+                self.chrome_call("toast", text);
+                // Değişiklik sayfada hemen görünsün.
+                self.reload();
+                self.render();
+            }
+            ChromeCommand::UpdateAdList => self.start_ad_download(true),
+            ChromeCommand::ToggleDark => {
+                self.settings.theme = if self.is_dark() {
+                    Theme::Light
+                } else {
+                    Theme::Dark
+                };
+                self.save_settings();
+                self.apply_theme();
             }
         }
     }
@@ -480,10 +698,19 @@ impl Browser {
         };
         let bounds = content_rect(self.host.logical_size());
         let handle_reload = cfg!(not(windows)); // WebView2 F5/Ctrl+R'yi kendisi yapar.
-        let script = CONTENT_JS.replace(
-            "__HANDLE_RELOAD__",
-            if handle_reload { "true" } else { "false" },
-        );
+        let script = CONTENT_JS
+            .replace(
+                "__HANDLE_RELOAD__",
+                if handle_reload { "true" } else { "false" },
+            )
+            .replace(
+                "__FORCE_DARK__",
+                if self.force_dark_now() {
+                    "true"
+                } else {
+                    "false"
+                },
+            );
 
         let send = |proxy: &EventLoopProxy<UserEvent>, event| {
             let _ = proxy.send_event(event);
@@ -497,7 +724,8 @@ impl Browser {
         );
 
         let builder = WebViewBuilder::new_with_web_context(&mut self.context)
-            .with_url(url)
+            // Önce boş sayfa: engelleyici ilk istekten önce bağlanabilsin.
+            .with_url(BLANK)
             .with_bounds(bounds)
             .with_visible(false)
             .with_initialization_script_for_main_only(script, true)
@@ -541,6 +769,11 @@ impl Browser {
         match self.host.build(builder) {
             Ok(view) => {
                 platform::tune_webview(&view, &self.startup_settings);
+                platform::set_view_theme(&view, self.settings.theme);
+                self.blocker.attach(&view);
+                if url != BLANK {
+                    let _ = view.load_url(&url);
+                }
                 self.views.insert(id, view);
                 if let Some(tab) = self.tabs.get_mut(id) {
                     tab.asleep = false;
@@ -635,6 +868,14 @@ impl Browser {
                 .map(|(name, url)| Engine { name, url })
                 .collect(),
             restart_needed,
+            dark: self.is_dark(),
+            adblock: AdBlockView {
+                enabled: self.settings.block_ads,
+                ready: self.blocker.ready(),
+                domains: self.ad_info.count,
+                updated: self.ad_info.updated,
+                updating: self.ad_updating,
+            },
         };
         if let Ok(json) = serde_json::to_string(&state) {
             let _ = self

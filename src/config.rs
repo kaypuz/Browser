@@ -35,6 +35,21 @@ pub struct Settings {
     pub restore_session: bool,
     /// Yeni sekmede açılacak adres. Boşsa sayfa boş açılır (en az RAM).
     pub new_tab_url: String,
+    /// Reklam ve takipçi sunucularına giden istekleri engelle.
+    pub block_ads: bool,
+    /// Arayüz ve sitelere bildirilen renk tercihi.
+    pub theme: Theme,
+    /// Kendi koyu teması olmayan siteleri de karart (koyu temadayken).
+    pub force_dark_pages: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
 }
 
 impl Default for Settings {
@@ -46,6 +61,9 @@ impl Default for Settings {
             low_memory_mode: true,
             restore_session: true,
             new_tab_url: String::new(),
+            block_ads: true,
+            theme: Theme::System,
+            force_dark_pages: false,
         }
     }
 }
@@ -76,6 +94,8 @@ pub struct Paths {
     pub session: PathBuf,
     /// Çerezler, önbellek ve site verileri.
     pub web_data: PathBuf,
+    /// İndirilen reklam listeleri ve derlenmiş kuralları.
+    pub ad_lists: PathBuf,
 }
 
 impl Paths {
@@ -90,6 +110,7 @@ impl Paths {
             settings: config.join("settings.json"),
             session: data.join("session.json"),
             web_data: data.join("web"),
+            ad_lists: data.join("reklam-engelleyici"),
         }
     }
 }
@@ -155,6 +176,18 @@ mod tests {
             serde_json::from_str(r#"{"tabs":["https://a.example"],"active":0}"#).unwrap();
         assert_eq!(s.tabs.len(), 1);
         assert!(s.titles.is_empty());
+    }
+
+    #[test]
+    fn theme_is_stored_in_lowercase() {
+        let s: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert_eq!(s.theme, Theme::Dark);
+        assert!(s.block_ads);
+        assert!(
+            serde_json::to_string(&s)
+                .unwrap()
+                .contains(r#""theme":"dark""#)
+        );
     }
 
     #[test]

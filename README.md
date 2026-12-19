@@ -13,19 +13,49 @@ Hafif sayfa çizme motorunu sıfırdan yazmaz; işletim sisteminin hazır motoru
 | macOS   | WKWebView (Safari motoru)|
 | Linux   | WebKitGTK 4.1            |
 
-Pencere, sekmeler, adres çubuğu ve kaynak yönetimi Rust ile yazıldı
+Pencere, sekmeler, adres çubuğu, reklam engelleyici ve kaynak yönetimi Rust ile yazıldı
 ([wry](https://github.com/tauri-apps/wry) + [tao](https://github.com/tauri-apps/tao)).
 Bu sayede bütün siteler (YouTube, Gmail vb.) çalışır ve tarayıcının kendi dosyası 1–2 MB kadardır.
 
 **Dürüst not:** Bir tarayıcının bellek tüketiminin çoğu açık olan sitelerden gelir. Rust tek başına
 RAM'i düşürmez; Rust'ın katkısı kararlılık ve güvenliktir. Hafif'in tasarrufu aşağıdaki özelliklerden gelir.
 
+## Reklam engelleyici
+
+Reklam ve takipçi sunucularına giden istekler hiç yapılmaz. Bu, modern sitelerde en büyük RAM
+ve işlemci kazancını sağlar: reklam betikleri, reklam çerçeveleri ve izleme pikselleri hiç yüklenmez.
+
+- Araç çubuğundaki **kalkan** düğmesi engelleyiciyi açıp kapatır; sayfa hemen yeniden yüklenir.
+  Kalkan yeşilse açık, üstü çizgiliyse kapalıdır.
+- Liste [EasyList](https://easylist.to) projesinin reklam sunucusu listesi ve EasyPrivacy'nin takip
+  sunucusu listeleridir (~52 bin alan adı). İlk açılışta indirilir, haftada bir kendiliğinden güncellenir.
+  Ayarlar'daki "Listeyi şimdi güncelle" ile elle de güncellenebilir.
+- Liste indirilene kadar ya da internet yokken, büyük reklam ağlarından oluşan kısa bir yerleşik liste kullanılır.
+- Sadece "üçüncü taraf" istekler engellenir: bir sitede doubleclick.net'ten gelen reklam engellenir,
+  ama doubleclick.net'i doğrudan açarsan sayfa açılır.
+- Linux ve macOS'ta WebKit'in yerleşik içerik engelleyicisi kullanılır: kurallar bir kez derlenir
+  (yaklaşık 4 saniye, haftada bir) ve sonraki açılışlarda diskten hazır yüklenir.
+  Windows'ta WebView2 her isteği tarayıcıya sorar ve listedeki sunuculara gidenler 403 ile reddedilir.
+
+**Sınırlar:** Alan adı tabanlı bir engelleyicidir. Sitenin kendi sunucusundan gelen reklamları
+(ör. YouTube video reklamları) ve reklamdan kalan boş kutuları engellemez. uBlock Origin kadar kapsamlı değildir.
+
+## Koyu mod
+
+- Araç çubuğundaki **ay/güneş** düğmesi koyu ve açık mod arasında geçiş yapar.
+- Ayarlar → Görünüm → Tema: "Sistem ayarını izle", "Açık" veya "Koyu".
+- Koyu mod hem tarayıcının arayüzüne hem de sitelere uygulanır: kendi koyu teması olan siteler
+  (`prefers-color-scheme` destekleyenler) otomatik olarak koyu görünür.
+- **"Koyu temada her siteyi karart"** (isteğe bağlı): kendi koyu teması olmayan siteleri de renkleri
+  ters çevirerek karartır. Zaten koyu olan sayfalara dokunmaz. Resim ve videolar geri çevrilir ama
+  renkleri biraz soluk görünebilir; bu tekniğin bilinen bir yan etkisidir.
+
 ## Kaynak tasarrufu sağlayan özellikler
 
 - **Sekme uyutma:** Arka planda belirli süre (varsayılan 10 dakika) kullanılmayan sekmenin motoru
   tamamen kapatılır; sadece adresi ve başlığı saklanır. Uyuyan sekme ☾ işaretiyle soluk görünür ve
   tıklayınca kaldığı adresten yeniden yüklenir.
-- **Hepsini şimdi uyut:** Araç çubuğundaki ay düğmesi, öndeki dışındaki tüm sekmeleri anında uyutur.
+- **Hepsini şimdi uyut:** Araç çubuğundaki "Zz" düğmesi, öndeki dışındaki tüm sekmeleri anında uyutur.
 - **Uyuyarak geri gelen oturum:** Tarayıcıyı kapatıp açınca sekmeler geri gelir ama sadece öndeki yüklenir.
 - **Ekran kartı hızlandırmasını kapatma:** VRAM kullanımını neredeyse sıfıra indirir. Karşılığında
   video ve animasyonlar işlemciye yüklenir. (Windows ve Linux; macOS'ta sistem yönetir.)
@@ -67,7 +97,7 @@ Her `git push` sonrası GitHub Actions üç sistem için de derler. Deponun **Ac
 
 - **Windows:** Windows 11'de WebView2 hazır gelir. Windows 10'da yoksa
   [Microsoft'un sayfasından](https://developer.microsoft.com/microsoft-edge/webview2/) "Evergreen Runtime" kur.
-- **Linux:** `sudo apt install libwebkit2gtk-4.1-0` (Ubuntu/Debian) veya dağıtımının WebKitGTK 4.1 paketi.
+- **Linux:** `sudo apt install libwebkit2gtk-4.1-0 libssl3` (Ubuntu/Debian) veya dağıtımının WebKitGTK 4.1 paketi.
 - **macOS:** Ek bir şey gerekmez. İmzasız olduğu için ilk açılışta sağ tık → Aç demen gerekir.
 
 ## Kaynaktan derleme
@@ -76,10 +106,11 @@ Her `git push` sonrası GitHub Actions üç sistem için de derler. Deponun **Ac
 
 ```bash
 # Linux'ta önce (Ubuntu/Debian):
-sudo apt install libwebkit2gtk-4.1-dev
+sudo apt install libwebkit2gtk-4.1-dev libssl-dev
 
-cargo run --release    # derle ve çalıştır
-cargo test             # testler
+cargo run --release            # derle ve çalıştır
+cargo test                     # testler
+cargo test -- --ignored        # reklam listesini gerçekten indiren test (internet ister)
 ```
 
 ## Dosyalar nerede?
@@ -87,11 +118,12 @@ cargo test             # testler
 | | Windows | Linux | macOS |
 |---|---|---|---|
 | Ayarlar | `%APPDATA%\hafif\settings.json` | `~/.config/hafif/settings.json` | `~/Library/Application Support/hafif/settings.json` |
-| Oturum, çerezler | `%LOCALAPPDATA%\hafif\` | `~/.local/share/hafif/` | `~/Library/Application Support/hafif/` |
+| Oturum, çerezler, reklam listesi | `%LOCALAPPDATA%\hafif\` | `~/.local/share/hafif/` | `~/Library/Application Support/hafif/` |
 
 ## Henüz olmayanlar
 
-- Reklam engelleyici (en büyük RAM kazancını sağlayacak bir sonraki adım)
+- Site bazında reklam engelleyici istisnası (şimdilik kalkan tüm siteler için açar/kapatır)
+- Reklam kutularını gizleme (kozmetik filtreler)
 - Yer imleri ve geçmiş sayfası
 - İndirmeler listesi (şimdilik dosyalar İndirilenler klasörüne iner ve bildirim çıkar)
 - Gizli pencere
@@ -107,8 +139,10 @@ src/
   browser.rs     sekmeler ↔ webview'ler, uyutma, oturum, arayüzle mesajlaşma
   tabs.rs        sekme listesi mantığı (test edilir)
   address.rs     adres çubuğu: URL mi arama mı? (test edilir)
+  adblock.rs     reklam listesi: indirme, ayrıştırma, eşleştirme, WebKit kuralları (test edilir)
+  blocker.rs     engelleyiciyi webview'lere bağlar (Linux / macOS / Windows)
   config.rs      ayarlar ve oturum dosyaları (test edilir)
-  platform.rs    Windows / Linux'a özel kaynak ayarları
+  platform.rs    Windows / Linux'a özel kaynak ve tema ayarları
   ui/chrome.html sekme çubuğu, adres çubuğu, ayarlar paneli
-  ui/content.js  sayfalara eklenen kısayol betiği
+  ui/content.js  sayfalara eklenen kısayol ve koyu mod betiği
 ```

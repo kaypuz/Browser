@@ -42,4 +42,49 @@
   }
   window.addEventListener('popstate', changed);
   window.addEventListener('hashchange', changed);
+
+  // "Koyu temada her siteyi karart": sayfanın renkleri ters çevrilir, resim ve
+  // videolar ikinci kez çevrilerek eski haline döner. Zaten koyu olan sayfaya dokunulmaz.
+  const DARK_ID = 'hafif-koyu-mod';
+  const DARK_CSS =
+    'html{filter:invert(1) hue-rotate(180deg)!important;background-color:#fff}' +
+    'img,video,picture,canvas,iframe,embed,object,svg image,[style*="background-image"]' +
+    '{filter:invert(1) hue-rotate(180deg)!important}';
+  let forceDark = __FORCE_DARK__;
+
+  const setStyle = (on) => {
+    let el = document.getElementById(DARK_ID);
+    if (on && !el) {
+      el = document.createElement('style');
+      el.id = DARK_ID;
+      el.textContent = DARK_CSS;
+      (document.head || document.documentElement).appendChild(el);
+    } else if (!on && el) {
+      el.remove();
+    }
+  };
+  const luminance = (el) => {
+    const parts = (getComputedStyle(el).backgroundColor.match(/[\d.]+/g) || []).map(Number);
+    if (parts.length < 3 || (parts.length > 3 && parts[3] === 0)) return null; // saydam
+    return (0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]) / 255;
+  };
+  const pageIsDark = () => {
+    for (const el of [document.body, document.documentElement]) {
+      if (!el) continue;
+      const l = luminance(el);
+      if (l !== null) return l < 0.4;
+    }
+    return false;
+  };
+  const updateDark = () => {
+    if (!forceDark) return setStyle(false);
+    if (document.readyState === 'loading') return setStyle(true);
+    setStyle(false); // sayfanın kendi rengine bak
+    setStyle(!pageIsDark());
+  };
+  Object.defineProperty(window, '__hafifKoyu', {
+    value: (on) => { forceDark = !!on; updateDark(); },
+  });
+  updateDark();
+  document.addEventListener('DOMContentLoaded', updateDark);
 })();

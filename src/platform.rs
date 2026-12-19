@@ -5,7 +5,7 @@
 //! - Linux (WebKitGTK): GPU hızlandırmasını kapatma, geri/ileri önbelleğini kapatma.
 //! - macOS (WKWebView): sistem kendisi yönetir; ek ayar yok.
 
-use crate::config::Settings;
+use crate::config::{Settings, Theme};
 use wry::{WebView, WebViewBuilder};
 
 /// Tüm webview'lere (arayüz dahil) aynı ayarlar uygulanmalı: WebView2 aynı veri
@@ -18,9 +18,40 @@ pub fn configure_builder<'a>(
     #[cfg(windows)]
     {
         use wry::WebViewBuilderExtWindows;
-        builder = builder.with_additional_browser_args(windows_browser_args(settings));
+        builder = builder
+            .with_additional_browser_args(windows_browser_args(settings))
+            .with_theme(wry_theme(settings.theme));
     }
     builder
+}
+
+/// Pencerenin temasını değiştirir. macOS ve Linux'ta webview'ler (ve sitelerin
+/// `prefers-color-scheme` sorgusu) pencereyi izler.
+pub fn set_window_theme(window: &tao::window::Window, theme: Theme) {
+    window.set_theme(match theme {
+        Theme::System => None,
+        Theme::Light => Some(tao::window::Theme::Light),
+        Theme::Dark => Some(tao::window::Theme::Dark),
+    });
+}
+
+/// Windows'ta WebView2 pencereyi izlemez; temayı her webview'e ayrıca söylemek gerekir.
+#[allow(unused_variables)]
+pub fn set_view_theme(view: &WebView, theme: Theme) {
+    #[cfg(windows)]
+    {
+        use wry::WebViewExtWindows;
+        let _ = view.set_theme(wry_theme(theme));
+    }
+}
+
+#[cfg(windows)]
+fn wry_theme(theme: Theme) -> wry::Theme {
+    match theme {
+        Theme::System => wry::Theme::Auto,
+        Theme::Light => wry::Theme::Light,
+        Theme::Dark => wry::Theme::Dark,
+    }
 }
 
 #[cfg(any(windows, test))]
