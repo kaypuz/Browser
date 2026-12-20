@@ -47,6 +47,13 @@
       return result;
     };
   }
+  // Video tam ekrana alınınca tarayıcı penceresi de tam ekrana geçsin.
+  document.addEventListener('fullscreenchange', () => {
+    send(document.fullscreenElement ? 'fullscreen-on' : 'fullscreen-off');
+  });
+  document.addEventListener('webkitfullscreenchange', () => {
+    send(document.webkitFullscreenElement ? 'fullscreen-on' : 'fullscreen-off');
+  });
   window.addEventListener('popstate', changed);
   window.addEventListener('hashchange', changed);
 

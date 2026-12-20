@@ -979,7 +979,7 @@ dependencies = [
 
 [[package]]
 name = "hafif"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "adblock",
  "block2",

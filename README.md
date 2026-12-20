@@ -208,6 +208,7 @@ Her zaman en son sürümü indirir:
 
 - **Windows:** Zip dosyasına sağ tıkla → "Tümünü ayıkla", sonra `hafif.exe`'ye çift tıkla.
   İmzasız olduğu için Windows "Bilgisayarınız korundu" diyebilir: "Ek bilgi" → "Yine de çalıştır".
+  Bunu sadece ilk açılışta bir kez yapman yeterli.
 - **macOS:** Dosyaya çift tıklayınca `hafif` çıkar. İmzasız olduğu için ilk açılışta
   `hafif`'e sağ tıkla → "Aç" → "Aç" de. Bir kez yapman yeterli.
 - **Linux:** `tar -xzf hafif-linux.tar.gz && ./hafif`

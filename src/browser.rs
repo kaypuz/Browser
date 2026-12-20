@@ -252,6 +252,8 @@ pub struct Browser {
     tabs: TabStrip,
     views: HashMap<TabId, WebView>,
     panel: Option<Panel>,
+    /// Sayfadaki bir video (ya da başka öğe) tam ekranda mı.
+    fullscreen: bool,
     bookmarks: Bookmarks,
     history: History,
     history_dirty: bool,
@@ -330,6 +332,7 @@ impl Browser {
             tabs: TabStrip::new(),
             views: HashMap::new(),
             panel: None,
+            fullscreen: false,
             bookmarks,
             history,
             history_dirty: false,
@@ -554,7 +557,42 @@ impl Browser {
     }
 
     fn content_rect(&self) -> Rect {
-        content_rect(self.host.logical_size(), self.chrome_height())
+        let top = if self.fullscreen {
+            0.0
+        } else {
+            self.chrome_height()
+        };
+        content_rect(self.host.logical_size(), top)
+    }
+
+    /// Sayfa bir öğeyi (çoğunlukla videoyu) tam ekrana aldığında ya da çıktığında:
+    /// pencere gerçek tam ekrana geçer, sekme çubuğu gizlenir ve sayfa bütün ekranı kaplar.
+    fn set_fullscreen(&mut self, on: bool) {
+        if self.fullscreen == on {
+            return;
+        }
+        self.fullscreen = on;
+        // macOS'ta WKWebView tam ekranı kendi penceresiyle zaten doğru yapar.
+        #[cfg(not(target_os = "macos"))]
+        self.host
+            .window
+            .set_fullscreen(on.then_some(tao::window::Fullscreen::Borderless(None)));
+        let _ = self.chrome.set_visible(!on);
+        self.layout();
+        if let Some(view) = self.tabs.active().and_then(|id| self.views.get(&id)) {
+            let _ = view.focus();
+        }
+    }
+
+    /// Tam ekrandaki sayfadan çıkmadan sekme değişirse önce tam ekrandan çıkılır.
+    fn leave_fullscreen(&mut self) {
+        if !self.fullscreen {
+            return;
+        }
+        if let Some(view) = self.tabs.active().and_then(|id| self.views.get(&id)) {
+            let _ = view.evaluate_script("document.fullscreenElement && document.exitFullscreen()");
+        }
+        self.set_fullscreen(false);
     }
 
     pub fn layout(&self) {
@@ -876,6 +914,8 @@ impl Browser {
             "bookmarks-bar" => self.toggle_bookmarks_bar(),
             "bookmarks" => self.set_panel(Some(Panel::Bookmarks)),
             "history" => self.set_panel(Some(Panel::History)),
+            "fullscreen-on" => self.set_fullscreen(true),
+            "fullscreen-off" => self.set_fullscreen(false),
             "close-tab" => self.close_tab(tab),
             "next-tab" => self.cycle(1),
             "prev-tab" => self.cycle(-1),
@@ -967,6 +1007,9 @@ impl Browser {
 
     fn activate(&mut self, id: TabId) {
         let previous = self.tabs.active();
+        if previous != Some(id) {
+            self.leave_fullscreen();
+        }
         if !self.tabs.activate(id, Instant::now()) {
             return;
         }
@@ -999,6 +1042,9 @@ impl Browser {
     }
 
     fn close_tab(&mut self, id: TabId) {
+        if self.tabs.active() == Some(id) {
+            self.leave_fullscreen();
+        }
         self.views.remove(&id);
         self.cosmetic.remove(&id);
         let was_active = self.tabs.active() == Some(id);
@@ -1179,6 +1225,9 @@ impl Browser {
 
     fn set_panel(&mut self, panel: Option<Panel>) {
         let open = panel.is_some();
+        if open {
+            self.leave_fullscreen();
+        }
         self.panel = panel;
         if panel == Some(Panel::History) {
             self.history_query.clear();
