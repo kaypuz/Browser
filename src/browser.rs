@@ -30,6 +30,8 @@ use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBu
 const CHROME_HEIGHT: f64 = 76.0;
 /// Yer imleri çubuğu açıksa arayüz bu kadar uzar.
 const BOOKMARKS_BAR_HEIGHT: f64 = 28.0;
+/// Hafif menüsünün genişliği; menü açıkken sayfa bu kadar sağa kayar. `ui/chrome.html` ile aynı olmalı.
+const MENU_WIDTH: f64 = 340.0;
 const TICK_EVERY: Duration = Duration::from_secs(30);
 /// Reklam listesi indirilemezse bu süre geçmeden yeniden denenmez.
 const AD_LIST_RETRY: Duration = Duration::from_secs(60 * 60);
@@ -155,6 +157,11 @@ enum ChromeCommand {
         url: String,
     },
     ClearHistory,
+    /// Kapatılan sekmeyi geri açar. `index` yoksa en son kapatılanı.
+    ReopenClosed {
+        #[serde(default)]
+        index: Option<usize>,
+    },
 }
 
 /// Arayüzün tüm pencereyi kapladığı sayfalar.
@@ -164,6 +171,8 @@ enum Panel {
     Settings,
     Bookmarks,
     History,
+    /// Logoya tıklayınca açılan menü: sayfa görünür kalır, menünün yanına kayar.
+    Menu,
 }
 
 #[derive(Serialize)]
@@ -192,6 +201,7 @@ struct ChromeState<'a> {
     bookmarked: bool,
     history_count: usize,
     version: &'static str,
+    closed: &'a [library::ClosedTab],
 }
 
 #[derive(Serialize)]
@@ -579,12 +589,20 @@ impl Browser {
     }
 
     fn content_rect(&self) -> Rect {
-        let top = if self.fullscreen {
-            0.0
+        if self.fullscreen {
+            return content_rect(self.host.logical_size(), 0.0, 0.0);
+        }
+        let left = if self.panel == Some(Panel::Menu) {
+            MENU_WIDTH
         } else {
-            self.chrome_height()
+            0.0
         };
-        content_rect(self.host.logical_size(), top)
+        content_rect(self.host.logical_size(), self.chrome_height(), left)
+    }
+
+    /// Sayfa görünür mü: tam sayfa paneller (ayarlar, geçmiş…) sayfayı gizler, menü gizlemez.
+    fn content_visible(&self) -> bool {
+        matches!(self.panel, None | Some(Panel::Menu))
     }
 
     /// Sayfa bir öğeyi (çoğunlukla videoyu) tam ekrana aldığında ya da çıktığında:
@@ -819,6 +837,7 @@ impl Browser {
                 self.send_history();
                 self.render();
             }
+            ChromeCommand::ReopenClosed { index } => self.reopen_closed(index),
             ChromeCommand::ClearHistory => {
                 self.history.clear();
                 self.save_history();
@@ -880,6 +899,30 @@ impl Browser {
         self.history_dirty = true;
     }
 
+    fn reopen_closed(&mut self, index: Option<usize>) {
+        let Some(closed) = self.history.take_closed(index) else {
+            if index.is_none() {
+                self.chrome_call("toast", "Geri açılacak kapatılmış sekme yok");
+            }
+            return;
+        };
+        self.history_dirty = true;
+        if !is_web_url(&closed.url) {
+            return;
+        }
+        if self.panel.is_some() {
+            self.set_panel(None);
+        }
+        self.new_tab(Some(&closed.url), false, false);
+        if let Some(id) = self.tabs.active()
+            && let Some(tab) = self.tabs.get_mut(id)
+            && tab.title.is_empty()
+        {
+            tab.title = closed.title;
+        }
+        self.render();
+    }
+
     fn save_history(&mut self) {
         if let Err(err) = config::save(&self.paths.history, &self.history) {
             eprintln!("hafif: geçmiş kaydedilemedi: {err}");
@@ -933,6 +976,9 @@ impl Browser {
             "new-tab" if self.page_may_open_tab() => self.new_tab(None, true, false),
             "private-tab" if self.page_may_open_tab() => self.new_tab(None, true, true),
             "bookmark" => self.toggle_bookmark(),
+            "page-click" if self.panel == Some(Panel::Menu) => self.set_panel(None),
+            "tab-search" => self.set_panel(Some(Panel::Menu)),
+            "reopen-closed" if self.page_may_open_tab() => self.reopen_closed(None),
             "bookmarks-bar" => self.toggle_bookmarks_bar(),
             "bookmarks" => self.set_panel(Some(Panel::Bookmarks)),
             "history" => self.set_panel(Some(Panel::History)),
@@ -1047,7 +1093,10 @@ impl Browser {
         if let Some(view) = self.views.get(&id) {
             platform::set_background(view, false);
             let _ = view.set_bounds(self.content_rect());
-            let _ = view.set_visible(self.panel.is_none());
+            let _ = view.set_visible(self.content_visible());
+            if self.panel == Some(Panel::Menu) {
+                let _ = view.evaluate_script("window.__hafifMenu = true");
+            }
             if self.panel.is_none() {
                 let _ = view.focus();
             }
@@ -1071,6 +1120,14 @@ impl Browser {
         self.cosmetic.remove(&id);
         let was_active = self.tabs.active() == Some(id);
         let was_private = self.tabs.get(id).is_some_and(|t| t.private);
+        if let Some(tab) = self.tabs.get(id)
+            && !tab.private
+            && self.settings.save_history
+            && is_http_url(&tab.url)
+        {
+            self.history.record_closed(&tab.url, &tab.title, unix_now());
+            self.history_dirty = true;
+        }
         let next = self.tabs.close(id, Instant::now());
         if was_private && !self.tabs.has_private() {
             self.chrome_call(
@@ -1250,13 +1307,20 @@ impl Browser {
         if open {
             self.leave_fullscreen();
         }
+        let was_menu = self.panel == Some(Panel::Menu);
         self.panel = panel;
-        if panel == Some(Panel::History) {
+        if matches!(panel, Some(Panel::History | Panel::Settings | Panel::Menu)) {
             self.history_query.clear();
             self.send_history();
         }
+        let menu = panel == Some(Panel::Menu);
+        let visible = self.content_visible();
         if let Some(view) = self.tabs.active().and_then(|id| self.views.get(&id)) {
-            let _ = view.set_visible(!open);
+            let _ = view.set_visible(visible);
+            if menu != was_menu {
+                // Menü açıkken sayfaya tıklamak menüyü kapatır (`ui/content.js`).
+                let _ = view.evaluate_script(&format!("window.__hafifMenu = {menu}"));
+            }
             if !open {
                 let _ = view.focus();
             }
@@ -1321,6 +1385,7 @@ impl Browser {
                 .is_some_and(|t| self.bookmarks.contains(&t.url)),
             history_count: self.history.entries.len(),
             version: env!("CARGO_PKG_VERSION"),
+            closed: &self.history.closed,
         };
         if let Ok(json) = serde_json::to_string(&state) {
             let _ = self
@@ -1376,10 +1441,11 @@ fn chrome_rect((width, height): (f64, f64), top: f64, full: bool) -> Rect {
     }
 }
 
-fn content_rect((width, height): (f64, f64), top: f64) -> Rect {
+fn content_rect((width, height): (f64, f64), top: f64, left: f64) -> Rect {
+    let left = left.min(width - 1.0).max(0.0);
     Rect {
-        position: LogicalPosition::new(0.0, top).into(),
-        size: LogicalSize::new(width, (height - top).max(1.0)).into(),
+        position: LogicalPosition::new(left, top).into(),
+        size: LogicalSize::new((width - left).max(1.0), (height - top).max(1.0)).into(),
     }
 }
 
@@ -1454,9 +1520,16 @@ mod tests {
         let mut settings = Settings::default();
         let top = chrome_height(&settings);
         assert_eq!(top, CHROME_HEIGHT + BOOKMARKS_BAR_HEIGHT);
-        let rect = content_rect((1000.0, 700.0), top);
+        let rect = content_rect((1000.0, 700.0), top, 0.0);
         assert_eq!(rect.position, LogicalPosition::new(0.0, top).into());
         assert_eq!(rect.size, LogicalSize::new(1000.0, 700.0 - top).into());
+        // Menü açıkken sayfa menünün yanına kayar.
+        let rect = content_rect((1000.0, 700.0), top, MENU_WIDTH);
+        assert_eq!(rect.position, LogicalPosition::new(MENU_WIDTH, top).into());
+        assert_eq!(
+            rect.size,
+            LogicalSize::new(1000.0 - MENU_WIDTH, 700.0 - top).into()
+        );
         settings.show_bookmarks_bar = false;
         assert_eq!(chrome_height(&settings), CHROME_HEIGHT);
     }

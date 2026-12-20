@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub const MAX_HISTORY: usize = 5000;
 /// Bir aramada arayüze gönderilen en fazla sonuç.
 pub const HISTORY_PAGE: usize = 300;
+/// "En son kapatılan" listesinde en fazla bu kadar sekme tutulur.
+pub const MAX_CLOSED: usize = 25;
 const MAX_TITLE: usize = 300;
 const MAX_URL: usize = 4096;
 
@@ -77,11 +79,22 @@ pub struct HistoryEntry {
     pub visits: u32,
 }
 
+/// Kapatılan bir sekme; Hafif menüsünden ya da Ctrl+Shift+T ile geri açılır.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClosedTab {
+    pub url: String,
+    pub title: String,
+    /// Kapatıldığı an, Unix saniyesi.
+    pub closed: u64,
+}
+
 /// En yeni ziyaret başta.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct History {
     pub entries: Vec<HistoryEntry>,
+    /// En son kapatılan sekmeler, en yenisi başta. Geçmişle birlikte silinir.
+    pub closed: Vec<ClosedTab>,
 }
 
 impl History {
@@ -130,6 +143,30 @@ impl History {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.closed.clear();
+    }
+
+    /// Kapatılan sekmeyi listenin başına ekler; aynı adres önceden varsa yer değiştirir.
+    pub fn record_closed(&mut self, url: &str, title: &str, now: u64) {
+        if url.len() > MAX_URL {
+            return;
+        }
+        self.closed.retain(|c| c.url != url);
+        self.closed.insert(
+            0,
+            ClosedTab {
+                url: url.to_string(),
+                title: clean_title(title),
+                closed: now,
+            },
+        );
+        self.closed.truncate(MAX_CLOSED);
+    }
+
+    /// Kapatılan sekmeyi listeden çıkarır (geri açmak için). `None`: en son kapatılan.
+    pub fn take_closed(&mut self, index: Option<usize>) -> Option<ClosedTab> {
+        let index = index.unwrap_or(0);
+        (index < self.closed.len()).then(|| self.closed.remove(index))
     }
 
     /// Başlıkta ya da adreste geçen girişler, en yeni başta. Boş arama hepsini verir.
@@ -158,6 +195,25 @@ fn clean_title(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closed_tabs_newest_first_without_duplicates() {
+        let mut h = History::default();
+        h.record_closed("https://a.com/", "A", 1);
+        h.record_closed("https://b.com/", "B", 2);
+        h.record_closed("https://a.com/", "A yeni", 3);
+        assert_eq!(h.closed.len(), 2);
+        assert_eq!(h.closed[0].title, "A yeni");
+        for i in 0..40 {
+            h.record_closed(&format!("https://x{i}.com/"), "", 10 + i);
+        }
+        assert_eq!(h.closed.len(), MAX_CLOSED);
+        assert_eq!(h.take_closed(None).unwrap().url, "https://x39.com/");
+        assert_eq!(h.take_closed(Some(1)).unwrap().url, "https://x37.com/");
+        assert!(h.take_closed(Some(99)).is_none());
+        h.clear();
+        assert!(h.closed.is_empty());
+    }
 
     #[test]
     fn bookmarks_have_no_duplicates() {

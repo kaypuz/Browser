@@ -17,6 +17,8 @@
       if (key === 'n') action = 'private-tab';
       else if (key === 'b') action = 'bookmarks-bar';
       else if (key === 'o') action = 'bookmarks';
+      else if (key === 'a') action = 'tab-search';
+      else if (key === 't') action = 'reopen-closed';
     } else if (mod && !e.altKey) {
       if (key === 't') action = 'new-tab';
       else if (key === 'w') action = 'close-tab';
@@ -36,6 +38,9 @@
       send(action);
     }
   }, true);
+
+  // Hafif menüsü açıkken sayfaya tıklamak menüyü kapatır.
+  window.addEventListener('pointerdown', () => { if (window.__hafifMenu) send('page-click'); }, true);
 
   // Tek sayfalık uygulamalar (YouTube vb.) adresi sayfa yenilemeden değiştirir.
   const changed = () => send('url-changed');

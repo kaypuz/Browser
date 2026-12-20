@@ -70,6 +70,16 @@ gizlenmez (istekleri yine engellenir).
   buradan adını değiştirebilir veya silebilirsin. Çubuğa sığmayanlar için "»" düğmesi çıkar.
 - Çubuğu **Ctrl+Shift+B** ile ya da Ayarlar'dan gizleyebilirsin.
 
+## Hafif menüsü
+
+Sol üst köşedeki **Hafif logosuna** tıkla (ya da **Ctrl+Shift+A**). Sayfa sağa kayar, solda menü açılır:
+
+- Yeni sekme, **yeni gizli sekme**, kapatılan sekmeyi geri açma, geçmiş, yer imleri ve ayarlar.
+- **Sekme ara:** açık sekmelerde, kapatılanlarda ve geçmişte birlikte arar.
+- **Açık sekmeler**, **En son kapatılan** ve **Geçmiş** listeleri; başlıklarına tıklayarak daraltabilirsin.
+- Son kapatılan 25 sekme hatırlanır (gizli sekmeler hariç); **Ctrl+Shift+T** en son kapatılanı geri açar.
+- Sayfaya ya da araç çubuğuna tıklayınca, veya Esc ile menü kapanır.
+
 ## Geçmiş
 
 - Araç çubuğundaki **saat** düğmesi ya da **Ctrl+H** (macOS'ta Cmd+Y) geçmiş sayfasını açar.
@@ -77,6 +87,7 @@ gizlenmez (istekleri yine engellenir).
 - Tek tek silebilir ya da **"Tüm geçmişi sil"** ile hepsini silebilirsin (yanlışlıkla silinmesin
   diye ikinci kez onay ister).
 - En fazla 5000 adres saklanır; en eskiler kendiliğinden silinir.
+- Ayarlar sayfasındaki **Geçmiş** bölümünde son ziyaretler görünür ve aranabilir.
 - Ayarlar'dan geçmiş kaydını tamamen kapatabilirsin.
 
 ## Gizli sekme
@@ -131,6 +142,8 @@ karşılaştırman en doğrusu.
 | Ctrl+Shift+B | Yer imleri çubuğunu göster / gizle |
 | Ctrl+Shift+O | Tüm yer imleri |
 | Ctrl+H (macOS: Cmd+Y) | Geçmiş |
+| Ctrl+Shift+A | Hafif menüsü ve sekme arama |
+| Ctrl+Shift+T | Kapatılan sekmeyi geri aç |
 | Ctrl+W | Sekmeyi kapat |
 | Ctrl+Tab / Ctrl+Shift+Tab | Sonraki / önceki sekme |
 | Ctrl+L veya F6 | Adres çubuğuna git |

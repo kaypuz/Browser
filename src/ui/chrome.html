@@ -232,10 +232,69 @@
   .about .d { color: var(--muted); font-size: 12.5px; }
   .no-match { display: none; color: var(--muted); padding: 30px 0; }
   .no-match.show { display: block; }
+
+  /* ---- Hafif menüsü (logoya tıklayınca): sayfa sağa kayar, menü solda durur ---- */
+  #menu-button { width: 30px; height: 30px; margin: 0 4px 1px 0; border-radius: 8px; display: grid; place-items: center; flex: none; }
+  #menu-button img { width: 20px; height: 20px; }
+  #menu-button:hover, body.panel-menu #menu-button { background: var(--tab-hover); }
+  #menu-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #menu { display: none; position: fixed; left: 8px; top: 40px; bottom: 8px; width: 324px; z-index: 20;
+    flex-direction: column; background: var(--panel); border: 1px solid var(--field-border); border-radius: 14px;
+    box-shadow: 0 8px 28px var(--shadow); overflow: hidden; }
+  body.panel-menu #menu { display: flex; }
+  .m-actions { padding: 8px; border-bottom: 1px solid var(--field-border); }
+  .m-act { display: flex; align-items: center; gap: 12px; width: 100%; height: 36px; padding: 0 10px; border-radius: 8px; font-size: 13.5px; text-align: left; }
+  .m-act:hover, .m-act:focus-visible { background: var(--tab-hover); outline: none; }
+  .m-act svg { width: 18px; height: 18px; color: var(--muted); flex: none; }
+  .m-act.private svg { color: var(--private); }
+  .m-act kbd { margin-left: auto; font: 11px system-ui, sans-serif; color: var(--muted); }
+  .m-search { margin: 10px 10px 4px; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px;
+    border: 1px solid var(--field-border); border-radius: 9px; background: var(--field); color: var(--muted); }
+  .m-search:focus-within { border-color: var(--accent); }
+  .m-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; }
+  .m-search kbd { font: 11px system-ui, sans-serif; }
+  .m-lists { flex: 1; overflow: auto; padding: 2px 6px 10px; user-select: none; }
+  .m-sec { margin-top: 6px; }
+  .m-head { display: flex; align-items: center; width: 100%; height: 34px; padding: 0 8px 0 10px; border-radius: 8px; font-weight: 600; font-size: 13px; }
+  .m-head:hover, .m-head:focus-visible { background: var(--tab-hover); outline: none; }
+  .m-head .n { color: var(--muted); font-weight: 400; margin-left: 6px; }
+  .m-head svg { margin-left: auto; width: 14px; height: 14px; transition: transform .15s; }
+  .m-sec.shut .m-head svg { transform: rotate(-90deg); }
+  .m-sec.shut .m-items { display: none; }
+  .m-item { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 9px; min-height: 46px; }
+  .m-item:hover, .m-item:focus-visible { background: var(--tab-hover); outline: none; }
+  .m-item.current { background: var(--private-soft); }
+  .m-item.current:not(.private) { background: var(--tab-hover); box-shadow: inset 3px 0 0 var(--accent); }
+  .m-ic { width: 30px; height: 30px; border-radius: 8px; background: var(--strip); display: grid; place-items: center; flex: none; color: var(--muted); }
+  .m-ic svg { width: 16px; height: 16px; }
+  .m-item.private .m-ic { color: var(--private); background: var(--private-soft); }
+  .m-txt { flex: 1; min-width: 0; display: grid; }
+  .m-txt .a, .m-txt .b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .m-txt .b { color: var(--muted); font-size: 11.5px; }
+  .m-x { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none; color: var(--muted); visibility: hidden; }
+  .m-item:hover .m-x, .m-item:focus-within .m-x { visibility: visible; }
+  .m-x:hover { background: var(--field-border); color: var(--text); }
+  .m-x svg { width: 11px; height: 11px; }
+  .m-empty { color: var(--muted); font-size: 12.5px; padding: 6px 12px 10px; }
+  .m-more { display: block; margin: 2px 8px 0; padding: 6px 4px; color: var(--accent); font-size: 12.5px; text-align: left; }
+  .m-more:hover { text-decoration: underline; }
+  /* Ayarlar: geçmiş kartı */
+  .h-list { padding-bottom: 8px; }
+  .h-row { display: flex; align-items: center; gap: 12px; padding: 8px 6px; border-radius: 8px; }
+  .h-row:hover, .h-row:focus-visible { background: var(--chip); outline: none; }
+  .h-row .time { color: var(--muted); font-size: 12px; width: 70px; flex: none; }
+  .h-row .m-txt .a { font-weight: 500; }
+  .h-row .m-x { visibility: hidden; }
+  .h-row:hover .m-x, .h-row:focus-within .m-x { visibility: visible; }
+  .h-tools { display: flex; gap: 8px; align-items: center; padding: 8px 0 10px; }
+  .h-tools input { flex: 1; min-width: 0; width: auto; }
 </style>
 </head>
 <body>
   <div id="strip">
+    <button id="menu-button" title="Hafif menüsü: sekmeler, kapatılanlar, geçmiş (Ctrl+Shift+A)" aria-label="Hafif menüsü" aria-haspopup="true">
+      <img src="__LOGO__" alt="">
+    </button>
     <div id="tabs" role="tablist" aria-label="Sekmeler"></div>
     <button id="new-tab" title="Yeni sekme (Ctrl+T)" aria-label="Yeni sekme">
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
@@ -320,6 +379,7 @@
       <a href="#" data-to="card-look"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Görünüm</a>
       <a href="#" data-to="card-perf"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Performans</a>
       <a href="#" data-to="card-library"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Yer imleri ve geçmiş</a>
+      <a href="#" data-to="card-history"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>Geçmiş</a>
       <a href="#" data-to="card-about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>Hakkında</a>
     </nav>
     <div class="set-main" id="set-main">
@@ -408,6 +468,15 @@
           </div>
         </section>
 
+        <section class="card wide" id="card-history">
+          <h2>Geçmiş</h2>
+          <div class="h-tools" data-keys="geçmiş ziyaret sayfa ara">
+            <input class="set-field" id="set-history-search" type="search" placeholder="Geçmişte ara" spellcheck="false" aria-label="Geçmişte ara">
+            <button type="button" class="set-btn" id="set-history-all">Tüm geçmişi aç</button>
+          </div>
+          <div class="h-list" id="set-history-list" data-keys="geçmiş ziyaret sayfa"></div>
+        </section>
+
         <section class="card" id="card-about">
           <h2>Hakkında</h2>
           <div class="about" data-keys="hakkında sürüm versiyon">
@@ -421,6 +490,24 @@
     </div>
   </div>
 
+
+  <div id="menu" role="dialog" aria-label="Hafif menüsü">
+    <div class="m-actions">
+      <button class="m-act" data-act="new-tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Yeni sekme<kbd>Ctrl+T</kbd></button>
+      <button class="m-act private" data-act="new-private-tab"><svg viewBox="0 0 24 24"><use href="#i-mask"/></svg>Yeni gizli sekme<kbd>Ctrl+Shift+N</kbd></button>
+      <button class="m-act" data-act="reopen"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Kapatılan sekmeyi geri aç<kbd>Ctrl+Shift+T</kbd></button>
+      <button class="m-act" data-act="history"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>Geçmiş<kbd id="m-history-key">Ctrl+H</kbd></button>
+      <button class="m-act" data-act="bookmarks"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Yer imleri<kbd>Ctrl+Shift+O</kbd></button>
+      <button class="m-act" data-act="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>Ayarlar</button>
+    </div>
+    <label class="m-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="m-search" type="search" placeholder="Sekme ara" spellcheck="false" aria-label="Sekme ara"><kbd>Ctrl+Shift+A</kbd></label>
+    <div class="m-lists">
+      <div class="m-sec" id="m-open"><button class="m-head">Açık sekmeler<span class="n"></span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button><div class="m-items"></div></div>
+      <div class="m-sec" id="m-closed"><button class="m-head">En son kapatılan<span class="n"></span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button><div class="m-items"></div></div>
+      <div class="m-sec" id="m-history"><button class="m-head">Geçmiş<span class="n"></span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button><div class="m-items"></div></div>
+    </div>
+  </div>
   <div id="toast" role="status"></div>
 
   <svg style="display:none" aria-hidden="true">
@@ -633,6 +720,115 @@
     focusBookmark = null;
   }
 
+
+  // ---- Hafif menüsü ----
+  const GLOBE = '<svg viewBox="0 0 24 24"><use href="#i-globe"/></svg>';
+  const MASK = '<svg viewBox="0 0 24 24"><use href="#i-mask"/></svg>';
+  let lastHistory = { entries: [], total: 0, query: '' };
+  const host = (url) => { try { return new URL(url).host || url; } catch (_) { return url; } };
+  function ago(unix) {
+    const s = Math.max(0, Date.now() / 1000 - unix);
+    if (s < 60) return 'az önce';
+    if (s < 3600) return `${Math.floor(s / 60)} dk önce`;
+    if (s < 86400) return `${Math.floor(s / 3600)} saat önce`;
+    return `${Math.floor(s / 86400)} gün önce`;
+  }
+  const words = (q) => q.toLocaleLowerCase('tr-TR').split(/\s+/).filter(Boolean);
+  const matches = (ws, ...texts) => {
+    const hay = texts.join(' ').toLocaleLowerCase('tr-TR');
+    return ws.every((w) => hay.includes(w));
+  };
+  function menuItem({ icon, title, sub, cls = '', tip, onOpen, onClose, closeTip }) {
+    const row = el('div', 'm-item ' + cls);
+    row.tabIndex = 0;
+    if (tip) row.title = tip;
+    const ic = el('span', 'm-ic'); ic.innerHTML = icon;
+    const txt = el('div', 'm-txt');
+    txt.append(el('span', 'a', title), el('span', 'b', sub));
+    row.append(ic, txt);
+    if (onClose) {
+      const x = el('button', 'm-x');
+      x.innerHTML = X_ICON; x.title = closeTip; x.setAttribute('aria-label', closeTip);
+      x.addEventListener('click', (e) => { e.stopPropagation(); onClose(); });
+      row.append(x);
+    }
+    row.addEventListener('click', (e) => onOpen(e));
+    row.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
+    row.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); onOpen(e); } });
+    row.addEventListener('keydown', (e) => { if (e.key === 'Enter') onOpen(e); });
+    return row;
+  }
+  function fillSection(id, rows, count, empty, more) {
+    const sec = $(id);
+    sec.querySelector('.n').textContent = count ? `(${count.toLocaleString('tr-TR')})` : '';
+    const box = sec.querySelector('.m-items');
+    box.replaceChildren(...rows);
+    if (!rows.length) box.append(el('div', 'm-empty', empty));
+    if (more) box.append(more);
+  }
+  function renderMenu() {
+    if (state.panel !== 'menu') return;
+    const ws = words($('m-search').value);
+    const tabs = state.tabs.filter((t) => matches(ws, tabLabel(t), t.url));
+    fillSection('m-open', tabs.map((t) => menuItem({
+      icon: t.private ? MASK : GLOBE,
+      title: tabLabel(t),
+      sub: (t.private ? 'Gizli · ' : '') + (shownUrl(t.url) ? host(t.url) : 'Boş sayfa') + (t.asleep ? ' · uyuyor' : ''),
+      cls: (t.private ? 'private' : '') + (t.id === state.active ? ' current' : ''),
+      tip: shownUrl(t.url),
+      onOpen: () => { send('activate', { id: t.id }); closePanel(); },
+      onClose: () => send('close-tab', { id: t.id }),
+      closeTip: 'Sekmeyi kapat',
+    })), state.tabs.length, ws.length ? 'Eşleşen açık sekme yok.' : 'Açık sekme yok.');
+
+    const closed = (state.closed || []).map((c, index) => ({ c, index })).filter(({ c }) => matches(ws, c.title, c.url));
+    fillSection('m-closed', closed.slice(0, 10).map(({ c, index }) => menuItem({
+      icon: GLOBE,
+      title: c.title || c.url,
+      sub: `${host(c.url)} · ${ago(c.closed)}`,
+      tip: c.url,
+      onOpen: () => send('reopen-closed', { index }),
+    })), (state.closed || []).length, state.settings.save_history === false
+      ? 'Geçmiş kaydı kapalı olduğu için kapatılan sekmeler tutulmuyor.'
+      : ws.length ? 'Eşleşen kapatılmış sekme yok.' : 'Henüz kapatılmış sekme yok.');
+
+    const hist = lastHistory.entries.slice(0, 10);
+    const more = el('button', 'm-more', 'Tüm geçmişi aç');
+    more.addEventListener('click', () => openPanel('history'));
+    fillSection('m-history', hist.map((h) => menuItem({
+      icon: GLOBE,
+      title: h.title || h.url,
+      sub: `${host(h.url)} · ${ago(h.visited)}`,
+      tip: h.url,
+      onOpen: (e) => openUrl(h.url, wantsNewTab(e)),
+    })), lastHistory.total, ws.length ? 'Geçmişte eşleşen sayfa yok.' : 'Geçmiş boş.', lastHistory.total ? more : null);
+  }
+  function renderSettingsHistory() {
+    const list = $('set-history-list');
+    list.replaceChildren();
+    const rows = lastHistory.entries.slice(0, 8);
+    if (!rows.length) {
+      list.append(el('div', 'm-empty', lastHistory.query ? 'Eşleşen sayfa yok.' : 'Geçmiş boş.'));
+      return;
+    }
+    for (const h of rows) {
+      const date = new Date(h.visited * 1000);
+      const row = el('div', 'h-row');
+      row.tabIndex = 0;
+      row.title = h.url;
+      const txt = el('div', 'm-txt');
+      txt.append(el('span', 'a', h.title || h.url), el('span', 'b', h.url));
+      const x = el('button', 'm-x');
+      x.innerHTML = X_ICON; x.title = 'Geçmişten sil'; x.setAttribute('aria-label', 'Geçmişten sil');
+      x.addEventListener('click', (e) => { e.stopPropagation(); send('remove-history', { url: h.url }); });
+      row.append(el('span', 'time', dayLabel(date) === 'Bugün'
+        ? date.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }) : ago(h.visited)), txt, x);
+      row.addEventListener('click', (e) => openUrl(h.url, wantsNewTab(e)));
+      row.addEventListener('keydown', (e) => { if (e.key === 'Enter') openUrl(h.url, e.ctrlKey || e.metaKey); });
+      list.append(row);
+    }
+  }
+
   // ---- Geçmiş sayfası ----
   let clearArmed = false;
   function dayLabel(date) {
@@ -644,6 +840,9 @@
     return date.toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   }
   function renderHistory(data) {
+    lastHistory = data;
+    renderMenu();
+    renderSettingsHistory();
     const list = $('history-list');
     list.replaceChildren();
     const total = data.total.toLocaleString('tr-TR');
@@ -769,13 +968,15 @@
     savedTimer = setTimeout(() => badge.classList.remove('show'), 1600);
   }
   // Soldaki bölüm listesi: tıklayınca karta kayar, kaydırınca hangi bölümde olduğun işaretlenir.
+  let pinnedSection = null;
   function markSection() {
     const main = $('set-main');
     const cards = [...document.querySelectorAll('#set-grid .card:not(.hidden)')];
     let current = cards[0];
     const atBottom = main.scrollTop + main.clientHeight >= main.scrollHeight - 4;
     for (const c of cards) if (c.offsetTop - main.offsetTop <= main.scrollTop + 40) current = c;
-    if (atBottom && cards.length) {
+    if (atBottom && pinnedSection && !$(pinnedSection).classList.contains('hidden')) current = $(pinnedSection);
+    else if (atBottom && cards.length) {
       const last = cards.reduce((a, b) => (b.offsetTop >= a.offsetTop ? b : a));
       if (last.offsetTop - main.offsetTop > main.scrollTop) current = last;
     }
@@ -809,7 +1010,7 @@
 
   function showPanel() {
     const next = state.panel || null;
-    for (const name of ['settings', 'bookmarks', 'history']) {
+    for (const name of ['settings', 'bookmarks', 'history', 'menu']) {
       document.body.classList.toggle('panel-' + name, next === name);
     }
     if (next === shownPanel) {
@@ -820,10 +1021,12 @@
     disarmClear();
     if (next === 'settings') {
       $('set-search').value = ''; filterSettings('');
+      $('set-history-search').value = '';
       fillSettings(); $('set-main').scrollTop = 0; markSection(); $('set-search').focus();
     }
     if (next === 'bookmarks') { renderBookmarkPage(); }
     if (next === 'history') { const q = $('history-search'); q.value = ''; q.focus(); }
+    if (next === 'menu') { const q = $('m-search'); q.value = ''; renderMenu(); q.focus(); }
   }
 
   let toastTimer = 0;
@@ -835,6 +1038,7 @@
       renderBookmarkBar();
       renderAdInfo();
       showPanel();
+      renderMenu();
       // Panel açıkken düğmeyle ya da kısayolla değişen ayarlar sayfada da güncel kalsın.
       if (state.panel === 'settings') fillSettings();
     },
@@ -865,6 +1069,38 @@
   $('ad-update').addEventListener('click', () => send('update-ad-list'));
   $('history-button').addEventListener('click', () => togglePanel('history'));
   $('settings-button').addEventListener('click', () => togglePanel('settings'));
+  $('menu-button').addEventListener('click', () => togglePanel('menu'));
+  $('m-history-key').textContent = isMac ? 'Cmd+Y' : 'Ctrl+H';
+  for (const b of document.querySelectorAll('.m-act')) {
+    b.addEventListener('click', () => {
+      const act = b.dataset.act;
+      if (act === 'new-tab' || act === 'new-private-tab') { closePanel(); send(act); }
+      else if (act === 'reopen') send('reopen-closed');
+      else openPanel(act);
+    });
+  }
+  for (const head of document.querySelectorAll('.m-head')) {
+    head.addEventListener('click', () => head.parentElement.classList.toggle('shut'));
+  }
+  let menuSearchTimer = 0;
+  $('m-search').addEventListener('input', (e) => {
+    renderMenu();
+    clearTimeout(menuSearchTimer);
+    menuSearchTimer = setTimeout(() => send('search-history', { query: e.target.value }), 150);
+  });
+  $('m-search').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { const first = $('menu').querySelector('.m-item'); if (first) first.click(); }
+  });
+  // Menünün dışına (araç çubuğuna, sekmelere) tıklamak menüyü kapatır.
+  document.addEventListener('mousedown', (e) => {
+    if (state.panel === 'menu' && !$('menu').contains(e.target) && !$('menu-button').contains(e.target)) closePanel();
+  }, true);
+  let setHistoryTimer = 0;
+  $('set-history-search').addEventListener('input', (e) => {
+    clearTimeout(setHistoryTimer);
+    setHistoryTimer = setTimeout(() => send('search-history', { query: e.target.value }), 150);
+  });
+  $('set-history-all').addEventListener('click', () => openPanel('history'));
   $('bm-all').addEventListener('click', () => togglePanel('bookmarks'));
   $('bm-more').addEventListener('click', () => openPanel('bookmarks'));
   for (const b of document.querySelectorAll('.close-panel')) b.addEventListener('click', closePanel);
@@ -907,11 +1143,13 @@
   $('s-newtab').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('s-newtab').blur(); } });
   $('set-search').addEventListener('input', (e) => filterSettings(e.target.value));
   $('set-main').addEventListener('scroll', markSection);
+  $('set-main').addEventListener('wheel', () => { pinnedSection = null; }, { passive: true });
   for (const a of document.querySelectorAll('.set-nav a')) {
     a.addEventListener('click', (e) => {
       e.preventDefault();
       const card = $(a.dataset.to);
       if (card.classList.contains('hidden')) { $('set-search').value = ''; filterSettings(''); }
+      pinnedSection = card.id;
       card.scrollIntoView({ block: 'start' });
       card.classList.add('flash');
       setTimeout(() => card.classList.remove('flash'), 700);
@@ -935,6 +1173,8 @@
     else if (mod && e.shiftKey && key === 'n') send('new-private-tab');
     else if (mod && e.shiftKey && key === 'b') send('toggle-bookmarks-bar');
     else if (mod && e.shiftKey && key === 'o') togglePanel('bookmarks');
+    else if (mod && e.shiftKey && key === 'a') { if (state.panel === 'menu') $('m-search').focus(); else openPanel('menu'); }
+    else if (mod && e.shiftKey && key === 't') send('reopen-closed');
     else if (mod && key === 't') send('new-tab');
     else if (mod && key === 'w' && state.active != null) send('close-tab', { id: state.active });
     else if (mod && key === 'd') send('toggle-bookmark');
