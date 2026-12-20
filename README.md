@@ -74,7 +74,7 @@ gizlenmez (istekleri yine engellenir).
 
 Sol üst köşedeki **Hafif logosuna** tıkla (ya da **Ctrl+Shift+A**). Sayfa sağa kayar, solda menü açılır:
 
-- Yeni sekme, **yeni gizli sekme**, kapatılan sekmeyi geri açma, geçmiş, yer imleri ve ayarlar.
+- **Yeni sekme** ve **yeni gizli sekme** düğmeleri.
 - **Sekme ara:** açık sekmelerde, kapatılanlarda ve geçmişte birlikte arar.
 - **Açık sekmeler**, **En son kapatılan** ve **Geçmiş** listeleri; başlıklarına tıklayarak daraltabilirsin.
 - Son kapatılan 25 sekme hatırlanır (gizli sekmeler hariç); **Ctrl+Shift+T** en son kapatılanı geri açar.

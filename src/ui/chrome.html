@@ -292,7 +292,7 @@
 </head>
 <body>
   <div id="strip">
-    <button id="menu-button" title="Hafif menüsü: sekmeler, kapatılanlar, geçmiş (Ctrl+Shift+A)" aria-label="Hafif menüsü" aria-haspopup="true">
+    <button id="menu-button" title="Hafif menüsü (Ctrl+Shift+A)" aria-label="Hafif menüsü" aria-haspopup="true">
       <img src="__LOGO__" alt="">
     </button>
     <div id="tabs" role="tablist" aria-label="Sekmeler"></div>
@@ -495,10 +495,6 @@
     <div class="m-actions">
       <button class="m-act" data-act="new-tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Yeni sekme<kbd>Ctrl+T</kbd></button>
       <button class="m-act private" data-act="new-private-tab"><svg viewBox="0 0 24 24"><use href="#i-mask"/></svg>Yeni gizli sekme<kbd>Ctrl+Shift+N</kbd></button>
-      <button class="m-act" data-act="reopen"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Kapatılan sekmeyi geri aç<kbd>Ctrl+Shift+T</kbd></button>
-      <button class="m-act" data-act="history"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>Geçmiş<kbd id="m-history-key">Ctrl+H</kbd></button>
-      <button class="m-act" data-act="bookmarks"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Yer imleri<kbd>Ctrl+Shift+O</kbd></button>
-      <button class="m-act" data-act="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>Ayarlar</button>
     </div>
     <label class="m-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="m-search" type="search" placeholder="Sekme ara" spellcheck="false" aria-label="Sekme ara"><kbd>Ctrl+Shift+A</kbd></label>
@@ -1070,13 +1066,11 @@
   $('history-button').addEventListener('click', () => togglePanel('history'));
   $('settings-button').addEventListener('click', () => togglePanel('settings'));
   $('menu-button').addEventListener('click', () => togglePanel('menu'));
-  $('m-history-key').textContent = isMac ? 'Cmd+Y' : 'Ctrl+H';
   for (const b of document.querySelectorAll('.m-act')) {
     b.addEventListener('click', () => {
       const act = b.dataset.act;
-      if (act === 'new-tab' || act === 'new-private-tab') { closePanel(); send(act); }
-      else if (act === 'reopen') send('reopen-closed');
-      else openPanel(act);
+      closePanel();
+      send(act);
     });
   }
   for (const head of document.querySelectorAll('.m-head')) {
