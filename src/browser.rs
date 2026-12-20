@@ -38,6 +38,27 @@ const MIN_GAP_BETWEEN_PAGE_OPENED_TABS: Duration = Duration::from_millis(400);
 const BLANK: &str = "about:blank";
 
 const CHROME_HTML: &str = include_str!("ui/chrome.html");
+const LOGO_SVG: &str = include_str!("../assets/hafif.svg");
+
+/// Arayüz sayfası; logo dosya okumadan, sayfanın içine gömülür.
+fn chrome_html() -> String {
+    CHROME_HTML.replace("__LOGO__", &svg_data_url(LOGO_SVG))
+}
+
+fn svg_data_url(svg: &str) -> String {
+    let mut out = String::from("data:image/svg+xml,");
+    for c in svg.split_whitespace().collect::<Vec<_>>().join(" ").chars() {
+        match c {
+            '%' => out.push_str("%25"),
+            '#' => out.push_str("%23"),
+            '<' => out.push_str("%3C"),
+            '>' => out.push_str("%3E"),
+            '"' => out.push('\''),
+            _ => out.push(c),
+        }
+    }
+    out
+}
 const CONTENT_JS: &str = include_str!("ui/content.js");
 
 /// Webview'lerden ana döngüye gelen olaylar.
@@ -170,6 +191,7 @@ struct ChromeState<'a> {
     /// Ön sekmenin adresi yer imlerinde mi.
     bookmarked: bool,
     history_count: usize,
+    version: &'static str,
 }
 
 #[derive(Serialize)]
@@ -292,7 +314,7 @@ impl Browser {
         let chrome = {
             let proxy = proxy.clone();
             let builder = WebViewBuilder::new_with_web_context(&mut context)
-                .with_html(CHROME_HTML)
+                .with_html(chrome_html())
                 .with_bounds(chrome_rect(
                     host.logical_size(),
                     chrome_height(&settings),
@@ -724,9 +746,9 @@ impl Browser {
                 {
                     self.apply_theme();
                 }
-                if self.save_settings() {
-                    self.chrome_call("toast", "Ayarlar kaydedildi");
-                }
+                // Ayarlar sayfası her değişikliği hemen gönderir; başarı sessizdir,
+                // hata olursa `save_settings` uyarı gösterir.
+                self.save_settings();
                 self.session_dirty = true;
                 self.render();
             }
@@ -1298,6 +1320,7 @@ impl Browser {
                 .active_tab()
                 .is_some_and(|t| self.bookmarks.contains(&t.url)),
             history_count: self.history.entries.len(),
+            version: env!("CARGO_PKG_VERSION"),
         };
         if let Ok(json) = serde_json::to_string(&state) {
             let _ = self
