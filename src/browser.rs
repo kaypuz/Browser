@@ -14,10 +14,12 @@ use crate::address;
 use crate::adfilter::{self, Compiled, ListInfo, ListStore};
 use crate::blocker::AdBlocker;
 use crate::config::{self, Paths, SEARCH_ENGINES, Session, Settings, Theme};
+use crate::downloads::{self, Downloads};
 use crate::launch::Launch;
 use crate::library::{self, Bookmark, Bookmarks, History};
 use crate::platform;
 use crate::tabs::{TabId, TabStrip};
+use crate::zoom::{self, Zoom};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -33,6 +35,12 @@ const CHROME_HEIGHT: f64 = 76.0;
 const BOOKMARKS_BAR_HEIGHT: f64 = 28.0;
 /// Hafif menüsünün genişliği; menü açıkken sayfa bu kadar sağa kayar. `ui/chrome.html` ile aynı olmalı.
 const MENU_WIDTH: f64 = 340.0;
+/// "Sayfada bul" çubuğu açıkken arayüz bu kadar uzar.
+const FIND_BAR_HEIGHT: f64 = 40.0;
+/// Adres çubuğunda gösterilen en fazla öneri.
+const MAX_SUGGESTIONS: usize = 7;
+/// Aranan metnin en fazla uzunluğu.
+const MAX_FIND: usize = 500;
 /// Sayfanın bildirebileceği en uzun simge adresi.
 const MAX_ICON_URL: usize = 2048;
 const TICK_EVERY: Duration = Duration::from_secs(30);
@@ -91,7 +99,13 @@ pub enum UserEvent {
         from: TabId,
         url: String,
     },
+    DownloadStarted {
+        url: String,
+        path: PathBuf,
+        private: bool,
+    },
     DownloadFinished {
+        url: String,
         path: Option<PathBuf>,
         success: bool,
     },
@@ -186,6 +200,32 @@ enum ChromeCommand {
     CloseOtherTabs {
         id: TabId,
     },
+    /// Adres çubuğuna yazılan metin: öneriler gösterilir.
+    Suggest {
+        query: String,
+    },
+    SuggestClose,
+    FindOpen,
+    Find {
+        query: String,
+        #[serde(default)]
+        back: bool,
+    },
+    FindClose,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    Print,
+    OpenDownload {
+        id: u64,
+    },
+    ShowDownload {
+        id: u64,
+    },
+    RemoveDownload {
+        id: u64,
+    },
+    ClearDownloads,
     /// Kapatılan sekmeyi geri açar. `index` yoksa en son kapatılanı.
     ReopenClosed {
         #[serde(default)]
@@ -202,6 +242,7 @@ enum Panel {
     History,
     /// Logoya tıklayınca açılan menü: sayfa görünür kalır, menünün yanına kayar.
     Menu,
+    Downloads,
 }
 
 #[derive(Serialize)]
@@ -216,6 +257,8 @@ struct TabView<'a> {
     pinned: bool,
     muted: bool,
     audible: bool,
+    /// Yakınlaştırma yüzdesi.
+    zoom: u32,
 }
 
 #[derive(Serialize)]
@@ -235,6 +278,22 @@ struct ChromeState<'a> {
     history_count: usize,
     version: &'static str,
     closed: &'a [library::ClosedTab],
+    /// Arayüzün sayfanın üstündeki yüksekliği (sekmeler + araç çubuğu + yer imleri + bul).
+    top: f64,
+    find_open: bool,
+    downloads_running: usize,
+}
+
+#[derive(Serialize)]
+struct DownloadView<'a> {
+    id: u64,
+    name: String,
+    url: &'a str,
+    path: &'a str,
+    started: u64,
+    state: downloads::State,
+    /// Dosya hâlâ yerinde mi.
+    exists: bool,
 }
 
 #[derive(Serialize)]
@@ -335,6 +394,13 @@ pub struct Browser {
     ad_last_attempt: Option<Instant>,
     /// Sekmedeki sayfanın kozmetik kurallarına istisnalar ve "genel gizleme yok" bayrağı.
     cosmetic: HashMap<TabId, (HashSet<String>, bool)>,
+    /// Adres çubuğunun önerileri açık: arayüz pencereyi kaplar, sayfa gizlenir.
+    suggesting: bool,
+    find_open: bool,
+    zoom: Zoom,
+    /// Gizli sekmelerde değiştirilen yakınlaştırma; diske yazılmaz.
+    zoom_private: HashMap<String, f64>,
+    downloads: Downloads,
 }
 
 /// Sayfanın bildirdiği sınıf ve kimlik adları (kozmetik genel kurallar için).
@@ -356,6 +422,8 @@ impl Browser {
 
         let chrome = {
             let proxy = proxy.clone();
+            #[cfg(target_os = "linux")]
+            let proxy_downloads = proxy.clone();
             let builder = WebViewBuilder::new_with_web_context(&mut context)
                 .with_html(chrome_html())
                 .with_bounds(chrome_rect(
@@ -369,6 +437,9 @@ impl Browser {
                 // Arayüz hiçbir siteye gidemez; sürükle-bırak ile bile.
                 .with_navigation_handler(|url| !is_web_url(&url))
                 .with_new_window_req_handler(|_, _| NewWindowResponse::Deny);
+            // Linux'ta normal sekmelerin indirmeleri buradan geçer (bkz. `wake`).
+            #[cfg(target_os = "linux")]
+            let builder = with_download_handlers(builder, &proxy_downloads, false);
             let chrome = host.build(platform::configure_builder(builder, &settings))?;
             platform::tune_webview(&chrome, &settings);
             chrome
@@ -378,6 +449,8 @@ impl Browser {
         let blocker = AdBlocker::new(settings.block_ads, ad_store.compiled_dir());
         let bookmarks: Bookmarks = config::load(&paths.bookmarks);
         let history: History = config::load(&paths.history);
+        let zoom: Zoom = config::load(&paths.zoom);
+        let downloads = config::load::<Downloads>(&paths.downloads).after_load();
 
         let mut browser = Self {
             host,
@@ -405,6 +478,11 @@ impl Browser {
             session_dirty: false,
             next_tick: Instant::now() + TICK_EVERY,
             last_page_opened_tab: None,
+            suggesting: false,
+            find_open: false,
+            zoom,
+            zoom_private: HashMap::new(),
+            downloads,
         };
         browser.load_ad_list();
         browser.restore_or_start();
@@ -625,7 +703,17 @@ impl Browser {
     }
 
     fn chrome_height(&self) -> f64 {
-        chrome_height(&self.settings)
+        let find = if self.find_open && !self.full_chrome() {
+            FIND_BAR_HEIGHT
+        } else {
+            0.0
+        };
+        chrome_height(&self.settings) + find
+    }
+
+    /// Arayüz pencerenin tamamını kaplıyor mu (panel ya da adres önerileri).
+    fn full_chrome(&self) -> bool {
+        self.panel.is_some() || self.suggesting
     }
 
     fn content_rect(&self) -> Rect {
@@ -642,7 +730,7 @@ impl Browser {
 
     /// Sayfa görünür mü: tam sayfa paneller (ayarlar, geçmiş…) sayfayı gizler, menü gizlemez.
     fn content_visible(&self) -> bool {
-        matches!(self.panel, None | Some(Panel::Menu))
+        matches!(self.panel, None | Some(Panel::Menu)) && !self.suggesting
     }
 
     /// Sayfa bir öğeyi (çoğunlukla videoyu) tam ekrana aldığında ya da çıktığında:
@@ -677,11 +765,9 @@ impl Browser {
 
     pub fn layout(&self) {
         let size = self.host.logical_size();
-        let _ = self.chrome.set_bounds(chrome_rect(
-            size,
-            self.chrome_height(),
-            self.panel.is_some(),
-        ));
+        let _ = self
+            .chrome
+            .set_bounds(chrome_rect(size, self.chrome_height(), self.full_chrome()));
         if let Some(view) = self.tabs.active().and_then(|id| self.views.get(&id)) {
             let _ = view.set_bounds(self.content_rect());
         }
@@ -724,6 +810,7 @@ impl Browser {
                     t.url = url;
                     self.session_dirty = true;
                 }
+                self.apply_zoom(tab);
                 if !started {
                     self.record_visit(tab);
                     // Sessize alınmış sekmede yeni sayfa da sessiz açılsın.
@@ -761,11 +848,25 @@ impl Browser {
                     self.new_tab(Some(&url), false, private);
                 }
             }
-            UserEvent::DownloadFinished { path, success } => {
+            UserEvent::DownloadStarted { url, path, private } => {
+                self.downloads
+                    .start(&url, &path.to_string_lossy(), private, unix_now());
+                self.downloads_changed();
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                self.chrome_call("toast", &format!("İndiriliyor: {name} (Ctrl+J)"));
+            }
+            UserEvent::DownloadFinished { url, path, success } => {
+                let path_text = path.as_deref().map(|p| p.to_string_lossy().into_owned());
+                let id = self.downloads.finish(&url, path_text.as_deref(), success);
+                self.downloads_changed();
                 let name = path
                     .as_deref()
                     .and_then(Path::file_name)
                     .map(|n| n.to_string_lossy().into_owned())
+                    .or_else(|| id.and_then(|id| self.downloads.get(id)).map(|d| d.name()))
                     .unwrap_or_default();
                 let text = if success {
                     format!("İndirildi: {name}")
@@ -783,7 +884,10 @@ impl Browser {
     fn on_chrome(&mut self, command: ChromeCommand) {
         match command {
             ChromeCommand::Ready => self.render(),
-            ChromeCommand::Navigate { input } => self.navigate(&input),
+            ChromeCommand::Navigate { input } => {
+                self.set_suggesting(false);
+                self.navigate(&input);
+            }
             ChromeCommand::Back => self.run_in_active("history.back()"),
             ChromeCommand::Forward => self.run_in_active("history.forward()"),
             ChromeCommand::Stop => self.run_in_active("window.stop()"),
@@ -893,6 +997,38 @@ impl Browser {
                 self.render();
             }
             ChromeCommand::ReopenClosed { index } => self.reopen_closed(index),
+            ChromeCommand::Suggest { query } => self.suggest(&query),
+            ChromeCommand::SuggestClose => self.set_suggesting(false),
+            ChromeCommand::FindOpen => self.open_find(),
+            ChromeCommand::Find { query, back } => self.find(&query, back),
+            ChromeCommand::FindClose => self.close_find(),
+            ChromeCommand::ZoomIn => self.change_zoom(Some(true)),
+            ChromeCommand::ZoomOut => self.change_zoom(Some(false)),
+            ChromeCommand::ZoomReset => self.change_zoom(None),
+            ChromeCommand::Print => self.print(),
+            ChromeCommand::OpenDownload { id } => {
+                if let Some(d) = self
+                    .downloads
+                    .get(id)
+                    .filter(|d| d.state == downloads::State::Done)
+                {
+                    downloads::open_file(Path::new(&d.path));
+                }
+            }
+            ChromeCommand::ShowDownload { id } => {
+                if let Some(d) = self.downloads.get(id) {
+                    downloads::show_in_folder(Path::new(&d.path));
+                }
+            }
+            ChromeCommand::RemoveDownload { id } => {
+                if self.downloads.remove(id) {
+                    self.downloads_changed();
+                }
+            }
+            ChromeCommand::ClearDownloads => {
+                self.downloads.clear();
+                self.downloads_changed();
+            }
             ChromeCommand::TogglePin { id } => {
                 let pinned = self.tabs.get(id).is_some_and(|t| t.pinned);
                 if self.tabs.set_pinned(id, !pinned) {
@@ -1110,6 +1246,18 @@ impl Browser {
             self.send_generic_cosmetics(tab, json);
             return;
         }
+        if let Some(result) = message.strip_prefix("find:") {
+            // "find:<eşleşme sayısı>:<kaçıncı>": sadece sayılar arayüze geçer.
+            if self.tabs.active() == Some(tab)
+                && let Some((n, i)) = result.split_once(':')
+                && let (Ok(n), Ok(i)) = (n.parse::<u32>(), i.parse::<u32>())
+            {
+                let _ = self.chrome.evaluate_script(&format!(
+                    "window.hafif && window.hafif.findResult({n}, {i})"
+                ));
+            }
+            return;
+        }
         if message == "url-changed" {
             // Sayfanın söylediği adrese değil, motorun bildiği gerçek adrese bakılır.
             if let Some(url) = self.views.get(&tab).and_then(|v| v.url().ok())
@@ -1117,6 +1265,7 @@ impl Browser {
             {
                 t.url = url;
                 self.session_dirty = true;
+                self.apply_zoom(tab);
                 self.record_visit(tab);
                 self.render();
             }
@@ -1146,6 +1295,19 @@ impl Browser {
                 }
             }
             "prev-tab" => self.cycle(-1),
+            "find" => self.open_find(),
+            "find-next" | "find-prev" if self.find_open => {
+                let _ = self.chrome.evaluate_script(&format!(
+                    "window.hafif && window.hafif.findAgain({})",
+                    message == "find-prev"
+                ));
+            }
+            "find-close" if self.find_open => self.close_find(),
+            "zoom-in" => self.change_zoom(Some(true)),
+            "zoom-out" => self.change_zoom(Some(false)),
+            "zoom-reset" => self.change_zoom(None),
+            "print" => self.print(),
+            "downloads" => self.set_panel(Some(Panel::Downloads)),
             "reload" => self.reload(),
             "back" => self.run_in_active("history.back()"),
             "forward" => self.run_in_active("history.forward()"),
@@ -1236,6 +1398,10 @@ impl Browser {
         let previous = self.tabs.active();
         if previous != Some(id) {
             self.leave_fullscreen();
+            self.set_suggesting(false);
+            if self.find_open {
+                self.close_find();
+            }
         }
         if !self.tabs.activate(id, Instant::now()) {
             return;
@@ -1415,14 +1581,15 @@ impl Browser {
             .with_new_window_req_handler(move |url, _features| {
                 send(&p4, UserEvent::OpenInNewTab { from: id, url });
                 NewWindowResponse::Deny
-            })
-            .with_download_started_handler(|_url, path| {
-                place_download(path);
-                true
-            })
-            .with_download_completed_handler(move |_url, path, success| {
-                send(&p5, UserEvent::DownloadFinished { path, success });
             });
+        // Linux'ta indirme olayları webview'in değil veri deposunun (WebContext) olayıdır ve
+        // ortak depoya ilk bağlanan işleyici hepsini alır: o yüzden normal sekmelerin
+        // indirmelerini arayüz webview'i dinler. Gizli sekmenin kendi geçici deposu vardır.
+        let builder = if cfg!(not(target_os = "linux")) || private {
+            with_download_handlers(builder, &p5, private)
+        } else {
+            builder
+        };
         let builder = platform::configure_builder(builder, &self.startup_settings);
 
         match self.host.build(builder) {
@@ -1489,7 +1656,11 @@ impl Browser {
             self.leave_fullscreen();
         }
         let was_menu = self.panel == Some(Panel::Menu);
+        self.suggesting = false;
         self.panel = panel;
+        if panel == Some(Panel::Downloads) {
+            self.send_downloads();
+        }
         if matches!(panel, Some(Panel::History | Panel::Settings | Panel::Menu)) {
             self.history_query.clear();
             self.send_history();
@@ -1545,6 +1716,7 @@ impl Browser {
                     pinned: t.pinned,
                     muted: t.muted,
                     audible: t.audible,
+                    zoom: zoom::percent(self.zoom_level(t.private, &t.url)),
                 })
                 .collect(),
             active: self.tabs.active(),
@@ -1571,12 +1743,175 @@ impl Browser {
             history_count: self.history.entries.len(),
             version: env!("CARGO_PKG_VERSION"),
             closed: &self.history.closed,
+            top: chrome_height(&self.settings),
+            find_open: self.find_open,
+            downloads_running: self
+                .downloads
+                .items
+                .iter()
+                .filter(|d| d.state == downloads::State::Running)
+                .count(),
         };
         if let Ok(json) = serde_json::to_string(&state) {
             let _ = self
                 .chrome
                 .evaluate_script(&format!("window.hafif && window.hafif.render({json})"));
         }
+    }
+
+    /// Adres çubuğuna yazılan metne uyan yer imleri ve geçmiş.
+    fn suggest(&mut self, query: &str) {
+        let query: String = query.chars().take(200).collect();
+        let found = library::suggest(&query, &self.bookmarks, &self.history, MAX_SUGGESTIONS);
+        let json = serde_json::to_string(&found).unwrap_or_else(|_| "[]".into());
+        let open = !found.is_empty() && self.panel.is_none();
+        let _ = self
+            .chrome
+            .evaluate_script(&format!("window.hafif && window.hafif.suggestions({json})"));
+        self.set_suggesting(open);
+    }
+
+    fn set_suggesting(&mut self, on: bool) {
+        if self.suggesting == on {
+            return;
+        }
+        self.suggesting = on;
+        if let Some(view) = self.tabs.active().and_then(|id| self.views.get(&id)) {
+            let _ = view.set_visible(self.content_visible());
+        }
+        self.layout();
+        if !on {
+            let _ = self
+                .chrome
+                .evaluate_script("window.hafif && window.hafif.suggestions([])");
+        }
+    }
+
+    fn open_find(&mut self) {
+        if self.panel.is_some_and(|p| p != Panel::Menu) {
+            return;
+        }
+        self.set_suggesting(false);
+        if !self.find_open {
+            self.find_open = true;
+            self.layout();
+            self.render();
+        }
+        let _ = self.chrome.focus();
+        let _ = self
+            .chrome
+            .evaluate_script("window.hafif && window.hafif.focusFind()");
+    }
+
+    fn find(&mut self, query: &str, back: bool) {
+        let query: String = query.chars().take(MAX_FIND).collect();
+        if let Ok(arg) = serde_json::to_string(&query) {
+            self.run_in_active(&format!(
+                "window.__hafifBul && window.__hafifBul({arg}, {back})"
+            ));
+        }
+    }
+
+    fn close_find(&mut self) {
+        self.run_in_active("window.__hafifBul && window.__hafifBul('', false)");
+        if self.find_open {
+            self.find_open = false;
+            self.layout();
+            self.render();
+        }
+        if let Some(view) = self.tabs.active().and_then(|id| self.views.get(&id))
+            && self.panel.is_none()
+        {
+            let _ = view.focus();
+        }
+    }
+
+    fn zoom_level(&self, private: bool, url: &str) -> f64 {
+        let site = url_host(url);
+        if private && let Some(level) = self.zoom_private.get(site) {
+            return *level;
+        }
+        self.zoom.level(site)
+    }
+
+    /// Sekmenin sitesine kayıtlı yakınlaştırmayı uygular.
+    fn apply_zoom(&self, tab: TabId) {
+        if let (Some(t), Some(view)) = (self.tabs.get(tab), self.views.get(&tab)) {
+            let _ = view.zoom(self.zoom_level(t.private, &t.url));
+        }
+    }
+
+    /// `Some(true)` büyütür, `Some(false)` küçültür, `None` %100'e döndürür.
+    /// Oran site için saklanır; aynı sitenin açık sekmeleri de değişir.
+    fn change_zoom(&mut self, up: Option<bool>) {
+        let Some(tab) = self.tabs.active_tab() else {
+            return;
+        };
+        if !is_web_url(&tab.url) {
+            return;
+        }
+        let (private, url) = (tab.private, tab.url.clone());
+        let site = url_host(&url).to_string();
+        let now = self.zoom_level(private, &url);
+        let next = up.map_or(1.0, |up| zoom::step(now, up));
+        if private {
+            self.zoom_private.insert(site.clone(), next);
+        } else if self.zoom.set(&site, next)
+            && let Err(err) = config::save(&self.paths.zoom, &self.zoom)
+        {
+            eprintln!("hafif: yakınlaştırma kaydedilemedi: {err}");
+        }
+        let same_site: Vec<TabId> = self
+            .tabs
+            .iter()
+            .filter(|t| t.private == private && url_host(&t.url) == site)
+            .map(|t| t.id)
+            .collect();
+        for id in same_site {
+            self.apply_zoom(id);
+        }
+        self.chrome_call("toast", &format!("Yakınlaştırma: %{}", zoom::percent(next)));
+        self.render();
+    }
+
+    fn print(&self) {
+        if let Some(view) = self.tabs.active().and_then(|id| self.views.get(&id))
+            && self.content_visible()
+        {
+            let _ = view.print();
+        }
+    }
+
+    fn send_downloads(&self) {
+        let list: Vec<DownloadView> = self
+            .downloads
+            .items
+            .iter()
+            .map(|d| DownloadView {
+                id: d.id,
+                name: d.name(),
+                url: &d.url,
+                path: &d.path,
+                started: d.started,
+                state: d.state,
+                exists: d.state == downloads::State::Done && Path::new(&d.path).exists(),
+            })
+            .collect();
+        if let Ok(json) = serde_json::to_string(&list) {
+            let _ = self
+                .chrome
+                .evaluate_script(&format!("window.hafif && window.hafif.downloads({json})"));
+        }
+    }
+
+    fn downloads_changed(&mut self) {
+        if let Err(err) = config::save(&self.paths.downloads, &self.downloads.for_saving()) {
+            eprintln!("hafif: indirilenler kaydedilemedi: {err}");
+        }
+        if self.panel == Some(Panel::Downloads) {
+            self.send_downloads();
+        }
+        self.render();
     }
 
     fn chrome_call(&self, function: &str, text: &str) {
@@ -1677,6 +2012,28 @@ fn unix_now() -> u64 {
 fn is_web_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("file:")
+}
+
+/// İndirme başlayınca ve bitince ana döngüye haber verir.
+fn with_download_handlers<'a>(
+    builder: WebViewBuilder<'a>,
+    proxy: &EventLoopProxy<UserEvent>,
+    private: bool,
+) -> WebViewBuilder<'a> {
+    let (started, finished) = (proxy.clone(), proxy.clone());
+    builder
+        .with_download_started_handler(move |url, path| {
+            place_download(path);
+            let _ = started.send_event(UserEvent::DownloadStarted {
+                url,
+                path: path.clone(),
+                private,
+            });
+            true
+        })
+        .with_download_completed_handler(move |url, path, success| {
+            let _ = finished.send_event(UserEvent::DownloadFinished { url, path, success });
+        })
 }
 
 /// Motor yalnızca dosya adı önerdiyse dosyayı İndirilenler klasörüne koyar.

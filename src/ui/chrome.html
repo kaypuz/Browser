@@ -103,6 +103,53 @@
   #star.on svg { fill: currentColor; }
   #star:disabled { opacity: .35; }
 
+  /* Yakınlaştırma göstergesi: %100 değilse adres çubuğunda görünür; tıklayınca sıfırlanır. */
+  #zoom-pill { display: none; position: absolute; right: 32px; height: 24px; padding: 0 8px; border-radius: 12px;
+    align-items: center; font-size: 12px; font-weight: 600; color: var(--accent); background: var(--soft); }
+  #zoom-pill:hover { filter: brightness(.95); }
+  body.zoomed #zoom-pill { display: flex; }
+  body.zoomed #address { padding-right: 92px; }
+  #dl-button { display: none; color: var(--accent); }
+  #dl-button.show { display: grid; }
+
+  /* Adres önerileri: yazarken arayüz pencereyi kaplar, liste adres çubuğunun altında durur. */
+  #suggest { display: none; position: fixed; z-index: 25; top: 73px; left: 110px; right: 170px; padding: 6px;
+    background: var(--panel); border: 1px solid var(--field-border); border-radius: 12px; box-shadow: 0 8px 28px var(--shadow); }
+  body.suggesting #suggest { display: block; }
+  body.suggesting #bookmarks, body.suggesting #findbar { visibility: hidden; }
+  .sg { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 10px; border-radius: 8px; }
+  .sg.sel { background: var(--tab-hover); }
+  .sg .fav, .sg > svg { width: 16px; height: 16px; color: var(--muted); flex: none; }
+  .sg .t { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .sg .u { flex: 1 1 0; min-width: 0; color: var(--muted); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .sg .bmk { color: var(--star); fill: currentColor; width: 12px; height: 12px; flex: none; }
+
+  /* Sayfada bul: araç çubuğunun altında 40px'lik bant. */
+  #findbar { display: none; height: 40px; align-items: center; gap: 6px; padding: 0 10px; border-bottom: 1px solid var(--field-border); }
+  body.finding #findbar { display: flex; }
+  body.finding #toolbar, body.finding #bookmarks { border-bottom: 0; }
+  #findbar svg { width: 16px; height: 16px; }
+  #find-input { width: 280px; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--field-border);
+    background: var(--field); color: var(--text); font: inherit; outline: none; user-select: text; }
+  #find-input:focus { border-color: var(--accent); }
+  #find-input.none { border-color: #d93025; background: rgba(217,48,37,.08); }
+  #find-count { min-width: 80px; color: var(--muted); font-size: 12px; }
+  #findbar .icon { width: 28px; height: 28px; }
+
+  /* İndirilenler sayfası */
+  body.panel-downloads #downloads-page { display: block; }
+  .dl-ic { width: 32px; height: 32px; border-radius: 8px; background: var(--strip); display: grid; place-items: center; flex: none; color: var(--muted); }
+  .item.failed .dl-ic { color: #d93025; }
+  .item .small:hover { background: var(--tab-hover); }
+
+  /* Menüdeki yakınlaştırma satırı */
+  .m-zoom { display: flex; align-items: center; gap: 12px; height: 36px; padding: 0 10px; font-size: 13.5px; }
+  .m-zoom svg { width: 18px; height: 18px; color: var(--muted); flex: none; }
+  .m-zoom .z { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+  .m-zoom .z button { width: 28px; height: 28px; border-radius: 7px; font-size: 16px; line-height: 1; }
+  .m-zoom .z button:hover, .m-zoom .z button:focus-visible { background: var(--tab-hover); outline: none; }
+  .m-zoom .z span { min-width: 46px; text-align: center; font-variant-numeric: tabular-nums; }
+
   /* Yer imleri çubuğu: 28px (toplam 104px) */
   #bookmarks { height: 28px; display: flex; align-items: center; gap: 2px; padding: 0 6px 2px; border-bottom: 1px solid var(--field-border); }
   body.no-bar #bookmarks { display: none; }
@@ -277,6 +324,9 @@
   .m-act:hover, .m-act:focus-visible { background: var(--tab-hover); outline: none; }
   .m-act svg { width: 18px; height: 18px; color: var(--muted); flex: none; }
   .m-act.private svg { color: var(--private); }
+  .m-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; margin-top: 4px; }
+  .m-row .m-act { flex-direction: column; justify-content: center; gap: 3px; height: 58px; padding: 0 4px; font-size: 12px; text-align: center; }
+  .m-row .m-act kbd { margin: 0; font-size: 10.5px; }
   .m-act kbd { margin-left: auto; font: 11px system-ui, sans-serif; color: var(--muted); }
   .m-search { margin: 10px 10px 4px; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px;
     border: 1px solid var(--field-border); border-radius: 9px; background: var(--field); color: var(--muted); }
@@ -346,10 +396,14 @@
       <span id="private-pill"><svg viewBox="0 0 24 24"><use href="#i-mask"/></svg>Gizli</span>
       <input id="address" type="text" spellcheck="false" autocomplete="off"
              placeholder="Ara veya adres yaz" aria-label="Adres ve arama çubuğu">
+      <button id="zoom-pill" title="Yakınlaştırmayı sıfırla (Ctrl+0)" aria-label="Yakınlaştırmayı sıfırla"></button>
       <button id="star" title="Yer imlerine ekle (Ctrl+D)" aria-label="Yer imlerine ekle" aria-pressed="false">
         <svg viewBox="0 0 24 24"><path d="m12 2.8 2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3-4.6-4.4 6.3-.9z"/></svg>
       </button>
     </div>
+    <button class="icon" id="dl-button" title="İndirilenler (Ctrl+J)" aria-label="İndirilenler">
+      <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+    </button>
     <button class="icon" id="adblock" title="Reklam engelleyici açık (kapatmak için tıkla)" aria-label="Reklam engelleyici" aria-pressed="true">
       <svg viewBox="0 0 24 24"><path class="shield" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path class="slash" d="M3 3l18 18"/></svg>
     </button>
@@ -372,6 +426,26 @@
     <button id="bm-all" title="Tüm yer imleri (Ctrl+Shift+O)">
       <svg viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>Tüm yer imleri
     </button>
+  </div>
+
+  <div id="findbar" role="search" aria-label="Sayfada bul">
+    <input id="find-input" type="text" spellcheck="false" autocomplete="off" placeholder="Sayfada bul" aria-label="Sayfada bul">
+    <span id="find-count" aria-live="polite"></span>
+    <button class="icon" id="find-prev" title="Önceki (Shift+Enter)" aria-label="Önceki eşleşme"><svg viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg></button>
+    <button class="icon" id="find-next" title="Sonraki (Enter)" aria-label="Sonraki eşleşme"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+    <button class="icon" id="find-close" title="Kapat (Esc)" aria-label="Sayfada bul çubuğunu kapat"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+  </div>
+
+  <div id="suggest" role="listbox" aria-label="Öneriler"></div>
+
+  <div id="downloads-page" class="page">
+    <div class="panel wide">
+      <h1>İndirilenler</h1>
+      <p>İndirdiğin dosyalar İndirilenler klasörüne kaydedilir. Listeden kaldırmak dosyayı silmez.</p>
+      <div class="toolrow" style="justify-content:flex-end"><button type="button" id="dl-clear">Listeyi temizle</button></div>
+      <div class="list" id="dl-list"></div>
+      <div class="actions" style="margin-top:18px"><button type="button" class="close-panel">Kapat</button></div>
+    </div>
   </div>
 
   <div id="bookmarks-page" class="page">
@@ -522,6 +596,13 @@
     <div class="m-actions">
       <button class="m-act" data-act="new-tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Yeni sekme<kbd>Ctrl+T</kbd></button>
       <button class="m-act private" data-act="new-private-tab"><svg viewBox="0 0 24 24"><use href="#i-mask"/></svg>Yeni gizli sekme<kbd>Ctrl+Shift+N</kbd></button>
+      <div class="m-row">
+        <button class="m-act" data-act="find-open"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Sayfada bul<kbd>Ctrl+F</kbd></button>
+        <button class="m-act" data-act="print"><svg viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6z"/></svg>Yazdır / PDF<kbd>Ctrl+P</kbd></button>
+        <button class="m-act" data-panel="downloads"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>İndirilenler<kbd>Ctrl+J</kbd></button>
+      </div>
+      <div class="m-zoom"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M11 8v6M8 11h6"/></svg>Yakınlaştırma
+        <div class="z"><button id="m-zoom-out" title="Uzaklaştır (Ctrl+−)" aria-label="Uzaklaştır">−</button><span id="m-zoom-val">%100</span><button id="m-zoom-in" title="Yakınlaştır (Ctrl++)" aria-label="Yakınlaştır">+</button></div></div>
     </div>
     <label class="m-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="m-search" type="search" placeholder="Sekme ara" spellcheck="false" aria-label="Sekme ara"><kbd>Ctrl+Shift+A</kbd></label>
@@ -693,6 +774,15 @@
     star.title = starLabel;
     star.setAttribute('aria-label', starLabel);
 
+    const zoom = tab && tab.zoom ? tab.zoom : 100;
+    document.body.classList.toggle('zoomed', zoom !== 100);
+    $('zoom-pill').textContent = '%' + zoom;
+    $('m-zoom-val').textContent = '%' + zoom;
+    $('dl-button').classList.toggle('show', (state.downloads_running || 0) > 0);
+    const finding = !!state.find_open && !state.panel;
+    if (finding && !document.body.classList.contains('finding')) $('find-count').textContent = '';
+    document.body.classList.toggle('finding', finding);
+
     const ad = state.adblock || {};
     const blocker = $('adblock');
     blocker.classList.toggle('on', !!ad.enabled);
@@ -714,7 +804,7 @@
   function renderBookmarkBar() {
     const showBar = state.settings.show_bookmarks_bar !== false;
     document.body.classList.toggle('no-bar', !showBar);
-    document.documentElement.style.setProperty('--top', showBar ? '104px' : '76px');
+    document.documentElement.style.setProperty('--top', (state.top || (showBar ? 104 : 76)) + 'px');
     const box = $('bm-items');
     box.replaceChildren();
     state.bookmarks.forEach((b, index) => {
@@ -1097,6 +1187,105 @@
     markSection();
   }
 
+  // ---- Adres önerileri ----
+  let sgList = [];
+  let sgSel = 0;
+  let sgTyped = '';
+  const SEARCH_SVG = '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+  const STAR_SVG = '<svg viewBox="0 0 24 24" class="bmk"><path d="m12 2.8 2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3-4.6-4.4 6.3-.9z"/></svg>';
+  const looksLikeUrl = (t) => /^[a-z][a-z0-9+.-]*:\/\//i.test(t) || /^[^\s]+\.[a-z]{2,}(\/|$|:)/i.test(t) || /^localhost(:|\/|$)/i.test(t);
+  function showSuggestions(list) {
+    sgList = Array.isArray(list) ? list : [];
+    if (!sgList.length || document.activeElement !== address) {
+      document.body.classList.remove('suggesting');
+      sgList = [];
+      return;
+    }
+    sgTyped = address.value;
+    sgSel = 0;
+    const box = $('suggest');
+    box.replaceChildren();
+    const first = el('div', 'sg sel');
+    first.innerHTML = SEARCH_SVG;
+    const typed = sgTyped.trim();
+    first.append(el('span', 't', typed), el('span', 'u', looksLikeUrl(typed) ? '— siteye git' : '— ' + engineName() + ' ile ara'));
+    addSgRow(first, null);
+    for (const sg of sgList) {
+      const row = el('div', 'sg');
+      row.append(siteIcon(sg.icon), el('span', 't', sg.title || sg.url), el('span', 'u', '— ' + shownUrl(sg.url)));
+      if (sg.bookmark) row.insertAdjacentHTML('beforeend', STAR_SVG);
+      row.title = sg.url;
+      addSgRow(row, sg.url);
+    }
+    document.body.classList.add('suggesting');
+    // Liste, adres çubuğunun hizasında açılır.
+    const r = address.getBoundingClientRect();
+    box.style.left = r.left + 'px';
+    box.style.right = Math.max(8, innerWidth - r.right) + 'px';
+  }
+  function addSgRow(row, url) {
+    row.setAttribute('role', 'option');
+    row.addEventListener('mousedown', (e) => e.preventDefault());
+    row.addEventListener('click', (e) => {
+      closeSuggestions();
+      if (url) openUrl(url, wantsNewTab(e)); else send('navigate', { input: address.value });
+      address.blur();
+    });
+    row.addEventListener('mousemove', () => selectSg([...$('suggest').children].indexOf(row), false));
+    $('suggest').append(row);
+  }
+  function selectSg(i, fill = true) {
+    const rows = [...$('suggest').children];
+    if (!rows.length) return;
+    sgSel = (i + rows.length) % rows.length;
+    rows.forEach((r, k) => r.classList.toggle('sel', k === sgSel));
+    if (fill) address.value = sgSel === 0 ? sgTyped : sgList[sgSel - 1].url;
+  }
+  function closeSuggestions() {
+    if (!document.body.classList.contains('suggesting') && !sgList.length) return;
+    document.body.classList.remove('suggesting');
+    sgList = [];
+    send('suggest-close');
+  }
+  function engineName() {
+    const e = (state.engines || []).find((x) => x.url === state.settings.search_engine);
+    return e ? e.name : 'arama motoru';
+  }
+
+  // ---- İndirilenler ----
+  const FILE_SVG = '<svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>';
+  function renderDownloads(list) {
+    const box = $('dl-list');
+    box.replaceChildren();
+    $('dl-clear').disabled = !list.some((d) => d.state !== 'running');
+    if (!list.length) { box.append(el('div', 'empty', 'Henüz bir şey indirmedin.')); return; }
+    for (const d of list) {
+      const row = el('div', 'item' + (d.state === 'failed' ? ' failed' : ''));
+      const ic = el('span', 'dl-ic'); ic.innerHTML = FILE_SVG;
+      const txt = el('div', 'text');
+      const status = d.state === 'running' ? 'İndiriliyor…'
+        : d.state === 'failed' ? 'Başarısız ya da iptal edildi'
+        : d.exists ? ago(d.started) : 'Dosya silinmiş ya da taşınmış';
+      txt.append(el('span', 'name', d.name), el('span', 'url', `${host(d.url)} · ${status}`));
+      txt.title = d.path;
+      row.append(ic, txt);
+      if (d.state === 'done' && d.exists) {
+        const open = el('button', 'small', 'Aç');
+        open.addEventListener('click', () => send('open-download', { id: d.id }));
+        const show = el('button', 'small', 'Klasörde göster');
+        show.addEventListener('click', () => send('show-download', { id: d.id }));
+        row.append(open, show);
+      }
+      if (d.state !== 'running') {
+        const x = el('button', 'remove');
+        x.innerHTML = X_ICON; x.title = 'Listeden kaldır'; x.setAttribute('aria-label', 'Listeden kaldır');
+        x.addEventListener('click', () => send('remove-download', { id: d.id }));
+        row.append(x);
+      }
+      box.append(row);
+    }
+  }
+
   // Paneli tarayıcı açar/kapatır (arayüzü pencere boyuna uzatır); görünüm durumdan gelir.
   function openPanel(name) { send('open-panel', { panel: name }); }
   function closePanel() { send('close-panel'); }
@@ -1104,7 +1293,7 @@
 
   function showPanel() {
     const next = state.panel || null;
-    for (const name of ['settings', 'bookmarks', 'history', 'menu']) {
+    for (const name of ['settings', 'bookmarks', 'history', 'menu', 'downloads']) {
       document.body.classList.toggle('panel-' + name, next === name);
     }
     if (next === shownPanel) {
@@ -1137,6 +1326,19 @@
       if (state.panel === 'settings') fillSettings();
     },
     history(data) { renderHistory(data); },
+    suggestions(list) { showSuggestions(list); },
+    focusFind() {
+      const f = $('find-input');
+      f.focus(); f.select();
+      if (f.value) send('find', { query: f.value });
+    },
+    findResult(n, i) {
+      const f = $('find-input');
+      f.classList.toggle('none', !!f.value && n === 0);
+      $('find-count').textContent = !f.value ? '' : n === 0 ? 'Sonuç yok' : `${i} / ${n.toLocaleString('tr-TR')}${n >= 2000 ? '+' : ''}`;
+    },
+    findAgain(back) { const q = $('find-input').value; if (q) send('find', { query: q, back }); },
+    downloads(list) { renderDownloads(list); },
     focusAddress() {
       address.focus();
       address.select();
@@ -1177,6 +1379,7 @@
   window.addEventListener('blur', hideTabActions);
   for (const b of document.querySelectorAll('.m-act')) {
     b.addEventListener('click', () => {
+      if (b.dataset.panel) { openPanel(b.dataset.panel); return; }
       const act = b.dataset.act;
       closePanel();
       send(act);
@@ -1225,17 +1428,56 @@
   $('history-clear').addEventListener('blur', disarmClear);
 
   address.addEventListener('focus', () => address.select());
+  let suggestTimer = 0;
+  address.addEventListener('input', () => {
+    clearTimeout(suggestTimer);
+    const q = address.value;
+    if (!q.trim() || state.panel) { closeSuggestions(); return; }
+    suggestTimer = setTimeout(() => send('suggest', { query: q }), 60);
+  });
+  address.addEventListener('blur', () => { clearTimeout(suggestTimer); closeSuggestions(); });
   address.addEventListener('keydown', (e) => {
+    const open = document.body.classList.contains('suggesting');
     if (e.key === 'Enter') {
       e.preventDefault();
+      clearTimeout(suggestTimer);
+      const url = open && sgSel > 0 ? sgList[sgSel - 1].url : null;
+      closeSuggestions();
       if (state.panel) closePanel();
-      send('navigate', { input: address.value });
+      if (url) openUrl(url, e.ctrlKey || e.metaKey); else send('navigate', { input: address.value });
       address.blur();
+    } else if (open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      selectSg(sgSel + (e.key === 'ArrowDown' ? 1 : -1));
     } else if (e.key === 'Escape') {
+      e.stopPropagation();
+      if (open) { address.value = sgTyped; closeSuggestions(); return; }
       address.value = shownUrl(activeTab()?.url);
       address.select();
     }
   });
+
+  // Sayfada bul
+  let findTimer = 0;
+  const findInput = $('find-input');
+  findInput.addEventListener('input', () => {
+    clearTimeout(findTimer);
+    findTimer = setTimeout(() => send('find', { query: findInput.value }), 120);
+    if (!findInput.value) window.hafif.findResult(0, 0);
+  });
+  findInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); clearTimeout(findTimer); send('find', { query: findInput.value, back: e.shiftKey }); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); send('find-close'); }
+  });
+  $('find-next').addEventListener('click', () => window.hafif.findAgain(false));
+  $('find-prev').addEventListener('click', () => window.hafif.findAgain(true));
+  $('find-close').addEventListener('click', () => send('find-close'));
+
+  $('zoom-pill').addEventListener('click', () => send('zoom-reset'));
+  $('m-zoom-in').addEventListener('click', () => send('zoom-in'));
+  $('m-zoom-out').addEventListener('click', () => send('zoom-out'));
+  $('dl-button').addEventListener('click', () => togglePanel('downloads'));
+  $('dl-clear').addEventListener('click', () => send('clear-downloads'));
 
   for (const id of ['s-engine', 's-restore', 's-lowmem', 's-gpu', 's-adblock', 's-forcedark', 's-bmbar', 's-history', 's-sleep']) {
     $(id).addEventListener('change', saveSettings);
@@ -1285,6 +1527,14 @@
     else if ((mod && key === 'l') || key === 'F6') window.hafif.focusAddress();
     else if ((mod && key === 'r') || key === 'F5') send('reload');
     else if (key === 'Escape' && actionTab != null) hideTabActions();
+    else if (mod && key === 'f') send('find-open');
+    else if ((mod && key === 'g') || key === 'F3') { if (state.find_open) window.hafif.findAgain(e.shiftKey); else send('find-open'); }
+    else if (mod && key === 'p') send('print');
+    else if (mod && key === 'j') togglePanel('downloads');
+    else if (mod && (key === '+' || key === '=')) send('zoom-in');
+    else if (mod && key === '-') send('zoom-out');
+    else if (mod && key === '0') send('zoom-reset');
+    else if (key === 'Escape' && state.find_open && !state.panel) send('find-close');
     else if (mod && !e.shiftKey && !e.altKey && /^[1-9]$/.test(key)) send('select-tab', { index: Number(key) - 1 });
     else if (key === 'Escape' && state.panel) closePanel();
     else handled = false;

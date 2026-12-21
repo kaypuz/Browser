@@ -92,6 +92,21 @@ Sol üst köşedeki **Hafif logosuna** tıkla (ya da **Ctrl+Shift+A**). Sayfa sa
 - Ses çalan sekmede **hoparlör** simgesi çıkar; tıklayınca sekme sessize alınır, tekrar tıklayınca açılır.
 - **Ctrl+1 … Ctrl+8** o sıradaki sekmeye, **Ctrl+9** son sekmeye geçer.
 
+## Günlük kullanım
+
+- **Adres önerileri:** adres çubuğuna yazarken yer imlerinden ve geçmişten uyan sayfalar listelenir
+  (yer imleri yıldızla). Ok tuşlarıyla seçip Enter'a basabilirsin; ilk satır her zaman yazdığını arar.
+- **Sayfada bul (Ctrl+F):** araç çubuğunun altında bir arama bandı açılır. Bütün eşleşmeler sarı,
+  seçili olan turuncu boyanır; Enter / F3 sonrakine, Shift+Enter önceki eşleşmeye gider, Esc kapatır.
+- **Yakınlaştırma (Ctrl+artı / Ctrl+eksi / Ctrl+0 ya da Ctrl+fare tekerleği):** her site için ayrı
+  hatırlanır. %100 değilse adres çubuğunda yüzdesi görünür; tıklayınca sıfırlanır.
+  Gizli sekmede yapılan yakınlaştırma kaydedilmez.
+- **İndirilenler (Ctrl+J):** indirilen dosyaların listesi; "Aç" ve "Klasörde göster" düğmeleriyle.
+  İndirme sürerken araç çubuğunda indirme simgesi çıkar. Gizli sekmede indirilenler Hafif kapanınca listeden düşer.
+- **Yazdır / PDF olarak kaydet (Ctrl+P):** sistemin yazdırma penceresi açılır; PDF için yazıcı olarak
+  "PDF olarak kaydet" / "Microsoft Print to PDF" / "Print to File" seç.
+- Hepsi Hafif menüsünden de açılır.
+
 ## Görev çubuğu menüsü (Windows)
 
 Görev çubuğunda Hafif simgesine sağ tıklayınca **Yeni sekme** ve **Yeni gizli sekme** çıkar.
@@ -165,6 +180,10 @@ karşılaştırman en doğrusu.
 | Ctrl+W | Sekmeyi kapat |
 | Ctrl+Tab / Ctrl+Shift+Tab | Sonraki / önceki sekme |
 | Ctrl+1 … Ctrl+8 / Ctrl+9 | O sıradaki sekme / son sekme |
+| Ctrl+F, F3 / Shift+F3 | Sayfada bul, sonraki / önceki |
+| Ctrl+artı / Ctrl+eksi / Ctrl+0 | Yakınlaştır / uzaklaştır / %100 |
+| Ctrl+J | İndirilenler |
+| Ctrl+P | Yazdır / PDF olarak kaydet |
 | Ctrl+L veya F6 | Adres çubuğuna git |
 | F5 / Ctrl+R | Yenile |
 | Alt+Sol / Alt+Sağ | Geri / İleri |
@@ -194,15 +213,13 @@ cargo test -- --ignored        # reklam listesini gerçekten indiren test (inter
 | | Windows | Linux | macOS |
 |---|---|---|---|
 | Ayarlar | `%APPDATA%\hafif\settings.json` | `~/.config/hafif/settings.json` | `~/Library/Application Support/hafif/settings.json` |
-| Oturum, yer imleri, geçmiş, çerezler, reklam listesi | `%LOCALAPPDATA%\hafif\` | `~/.local/share/hafif/` | `~/Library/Application Support/hafif/` |
+| Oturum, yer imleri, geçmiş, indirilenler listesi, yakınlaştırmalar, çerezler, reklam listesi | `%LOCALAPPDATA%\hafif\` | `~/.local/share/hafif/` | `~/Library/Application Support/hafif/` |
 
 ## Henüz olmayanlar
 
 - Site bazında reklam engelleyici istisnası (şimdilik kalkan tüm siteler için açar/kapatır)
 - Reklam önleyici sayfa betikleri (scriptlet) ve gömülü çerçevelerde kutu gizleme
 - Yer imi klasörleri ve tarayıcılardan yer imi aktarma
-- Adres çubuğunda yazarken geçmişten öneri
-- İndirmeler listesi (şimdilik dosyalar İndirilenler klasörüne iner ve bildirim çıkar)
 - Eklentiler
 - Açılır pencereler (ör. "Google ile giriş yap") ayrı pencere yerine yeni sekmede açılır;
   bazı giriş akışları bu yüzden çalışmayabilir.
@@ -218,7 +235,9 @@ src/
   adfilter.rs    reklam filtreleri: listeleri indirme, Brave motoru, WebKit kuralları, kozmetik (test edilir)
   blocker.rs     engelleyiciyi webview'lere bağlar (Linux / macOS / Windows)
   config.rs      ayarlar ve oturum dosyaları (test edilir)
-  library.rs     yer imleri ve geçmiş: ekleme, silme, arama (test edilir)
+  library.rs     yer imleri ve geçmiş: ekleme, silme, arama, adres önerileri (test edilir)
+  downloads.rs   indirilenler listesi; dosyayı açma / klasörde gösterme (test edilir)
+  zoom.rs        site başına yakınlaştırma (test edilir)
   platform.rs    Windows / Linux'a özel kaynak ve tema ayarları
   ui/chrome.html sekme çubuğu, adres ve yer imleri çubuğu; ayarlar, yer imleri, geçmiş sayfaları
   ui/content.js  sayfalara eklenen kısayol, koyu mod ve reklam kutusu gizleme betiği

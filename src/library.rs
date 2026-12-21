@@ -230,6 +230,97 @@ impl History {
     }
 }
 
+/// Adres çubuğunda yazarken çıkan öneri.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Suggestion<'a> {
+    pub url: &'a str,
+    pub title: &'a str,
+    pub icon: &'a str,
+    pub bookmark: bool,
+}
+
+/// Adresin "https://www." kısmı atılmış hali; yazılanla başından karşılaştırmak için.
+fn bare_url(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.strip_prefix("www.").unwrap_or(rest)
+}
+
+/// Yazılan kelimelere uyan yer imleri ve geçmiş, en uygunu başta.
+/// Adresi yazılanla başlayanlar, yer imleri ve sık girilenler öne çıkar.
+pub fn suggest<'a>(
+    query: &str,
+    bookmarks: &'a Bookmarks,
+    history: &'a History,
+    limit: usize,
+) -> Vec<Suggestion<'a>> {
+    let query = query.trim().to_lowercase();
+    let words: Vec<&str> = query.split_whitespace().collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let bare_query = bare_url(&query);
+    let score = |url: &str, title: &str| -> Option<u64> {
+        let url_l = url.to_lowercase();
+        let title_l = title.to_lowercase();
+        if !words
+            .iter()
+            .all(|w| url_l.contains(w) || title_l.contains(w))
+        {
+            return None;
+        }
+        let mut s = 0;
+        if bare_url(&url_l).starts_with(bare_query) {
+            s += 1000;
+        }
+        if title_l.starts_with(words[0])
+            || title_l.split_whitespace().any(|t| t.starts_with(words[0]))
+        {
+            s += 200;
+        }
+        Some(s)
+    };
+
+    let mut found: Vec<(u64, usize, Suggestion<'a>)> = Vec::new();
+    for b in &bookmarks.items {
+        if let Some(s) = score(&b.url, &b.title) {
+            found.push((
+                s + 300,
+                found.len(),
+                Suggestion {
+                    url: &b.url,
+                    title: &b.title,
+                    icon: &b.icon,
+                    bookmark: true,
+                },
+            ));
+        }
+    }
+    // Geçmiş en yeniden eskiye sıralı; yakın zamanda girilenler eşitlikte önde kalır.
+    for e in &history.entries {
+        if found.iter().any(|(_, _, f)| f.url == e.url) {
+            continue;
+        }
+        if let Some(s) = score(&e.url, &e.title) {
+            let visits = u64::from(e.visits.min(50)) * 4;
+            found.push((
+                s + visits,
+                found.len(),
+                Suggestion {
+                    url: &e.url,
+                    title: &e.title,
+                    icon: &e.icon,
+                    bookmark: false,
+                },
+            ));
+        }
+        if found.len() >= 400 {
+            break;
+        }
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    found.into_iter().take(limit).map(|(_, _, s)| s).collect()
+}
+
 fn clean_title(title: &str) -> String {
     let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
     title.chars().take(MAX_TITLE).collect()
@@ -238,6 +329,25 @@ fn clean_title(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suggestions_prefer_address_start_and_bookmarks() {
+        let mut h = History::default();
+        h.record("https://www.youtube.com/", "YouTube", 1);
+        h.record("https://example.com/you", "Başka sayfa", 2);
+        h.record("https://haber.com/", "Günün haberleri", 3);
+        let mut b = Bookmarks::default();
+        b.add("https://github.com/", "GitHub");
+        let s = suggest("you", &b, &h, 5);
+        assert_eq!(s[0].url, "https://www.youtube.com/");
+        assert_eq!(s.len(), 2);
+        let s = suggest("git", &b, &h, 5);
+        assert!(s[0].bookmark);
+        let s = suggest("günün", &b, &h, 5);
+        assert_eq!(s[0].url, "https://haber.com/");
+        assert!(suggest("  ", &b, &h, 5).is_empty());
+        assert!(suggest("yok-boyle", &b, &h, 5).is_empty());
+    }
 
     #[test]
     fn closed_tabs_newest_first_without_duplicates() {

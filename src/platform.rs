@@ -71,6 +71,17 @@ fn windows_browser_args(settings: &Settings) -> String {
 /// Webview oluşturulduktan hemen sonra çağrılır.
 #[allow(unused_variables)]
 pub fn tune_webview(webview: &WebView, settings: &Settings) {
+    // Yakınlaştırmayı Hafif yönetir (site başına saklanır); WebView2'nin kendi
+    // Ctrl+artı/eksi ve Ctrl+tekerlek yakınlaştırması kapatılır.
+    #[cfg(windows)]
+    {
+        use wry::WebViewExtWindows;
+        unsafe {
+            if let Ok(web_settings) = webview.webview().Settings() {
+                let _ = web_settings.SetIsZoomControlEnabled(false);
+            }
+        }
+    }
     #[cfg(target_os = "linux")]
     {
         use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};

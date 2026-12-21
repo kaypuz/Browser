@@ -107,6 +107,9 @@ pub struct Paths {
     pub ad_lists: PathBuf,
     pub bookmarks: PathBuf,
     pub history: PathBuf,
+    pub downloads: PathBuf,
+    /// Site başına yakınlaştırma.
+    pub zoom: PathBuf,
 }
 
 impl Paths {
@@ -124,6 +127,8 @@ impl Paths {
             ad_lists: data.join("reklam-engelleyici"),
             bookmarks: data.join("bookmarks.json"),
             history: data.join("history.json"),
+            downloads: data.join("downloads.json"),
+            zoom: data.join("zoom.json"),
         }
     }
 }

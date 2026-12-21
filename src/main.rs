@@ -6,10 +6,12 @@ mod adfilter;
 mod blocker;
 mod browser;
 mod config;
+mod downloads;
 mod launch;
 mod library;
 mod platform;
 mod tabs;
+mod zoom;
 
 use browser::{Browser, UserEvent};
 use launch::Launch;

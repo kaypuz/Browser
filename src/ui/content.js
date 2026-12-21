@@ -19,6 +19,8 @@
       else if (key === 'o') action = 'bookmarks';
       else if (key === 'a') action = 'tab-search';
       else if (key === 't') action = 'reopen-closed';
+      else if (key === 'g') action = 'find-prev';
+      else if (key === '+' || key === '=') action = 'zoom-in';
     } else if (mod && !e.altKey) {
       if (key === 't') action = 'new-tab';
       else if (key === 'w') action = 'close-tab';
@@ -27,11 +29,20 @@
       else if (key === (IS_MAC ? 'y' : 'h')) action = 'history';
       else if (key === 'r' && HANDLE_RELOAD) action = 'reload';
       else if (/^[1-9]$/.test(key)) action = 'tab-' + key;
+      else if (key === 'f') action = 'find';
+      else if (key === 'g') action = e.shiftKey ? 'find-prev' : 'find-next';
+      else if (key === 'p') action = 'print';
+      else if (key === 'j') action = 'downloads';
+      else if (key === '+' || key === '=') action = 'zoom-in';
+      else if (key === '-') action = 'zoom-out';
+      else if (key === '0') action = 'zoom-reset';
     } else if (e.altKey && !mod) {
       if (key === 'ArrowLeft') action = 'back';
       else if (key === 'ArrowRight') action = 'forward';
     } else if (key === 'F5' && HANDLE_RELOAD) action = 'reload';
     else if (key === 'F6') action = 'focus-address';
+    else if (key === 'F3') action = e.shiftKey ? 'find-prev' : 'find-next';
+    else if (key === 'Escape' && findActive) send('find-close');
 
     if (action) {
       e.preventDefault();
@@ -39,6 +50,107 @@
       send(action);
     }
   }, true);
+
+  // Ctrl + fare tekerleği: yakınlaştır / uzaklaştır (site başına saklanır).
+  let lastWheel = 0;
+  window.addEventListener('wheel', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.deltaY === 0) return;
+    e.preventDefault();
+    const now = Date.now();
+    if (now - lastWheel < 120) return;
+    lastWheel = now;
+    send(e.deltaY < 0 ? 'zoom-in' : 'zoom-out');
+  }, { passive: false, capture: true });
+
+  // Sayfada bul (Ctrl+F). Bütün eşleşmeler sarı, seçili olan turuncu boyanır.
+  let findActive = false;
+  let findQuery = '';
+  let findRanges = [];
+  let findIndex = -1;
+  const HL = typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight !== 'undefined';
+  const FIND_STYLE = 'hafif-bul-stil';
+  const MAX_MATCHES = 2000;
+  const findStyle = () => {
+    if (!HL || document.getElementById(FIND_STYLE)) return;
+    const el = document.createElement('style');
+    el.id = FIND_STYLE;
+    el.textContent = '::highlight(hafif-bul){background-color:#fde047;color:#000}' +
+      '::highlight(hafif-bul-secili){background-color:#f97316;color:#000}';
+    (document.head || document.documentElement).appendChild(el);
+  };
+  const visible = (node) => {
+    const el = node.parentElement;
+    if (!el) return false;
+    if (/^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA|TEMPLATE)$/.test(el.tagName)) return false;
+    return el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  };
+  const collect = (query) => {
+    const ranges = [];
+    if (!query || !document.body) return ranges;
+    const needle = query.toLocaleLowerCase();
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node && ranges.length < MAX_MATCHES; node = walker.nextNode()) {
+      const text = node.data.toLocaleLowerCase();
+      if (text.length !== node.data.length) continue; // harf sayısı değişen dillerde güvenli değil
+      let at = text.indexOf(needle);
+      if (at < 0 || !visible(node)) continue;
+      while (at >= 0 && ranges.length < MAX_MATCHES) {
+        const r = document.createRange();
+        r.setStart(node, at);
+        r.setEnd(node, at + needle.length);
+        ranges.push(r);
+        at = text.indexOf(needle, at + needle.length);
+      }
+    }
+    return ranges;
+  };
+  const paint = () => {
+    if (HL) {
+      CSS.highlights.delete('hafif-bul');
+      CSS.highlights.delete('hafif-bul-secili');
+      if (findRanges.length) {
+        CSS.highlights.set('hafif-bul', new Highlight(...findRanges));
+        if (findIndex >= 0) CSS.highlights.set('hafif-bul-secili', new Highlight(findRanges[findIndex]));
+      }
+    } else {
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      if (findIndex >= 0) sel.addRange(findRanges[findIndex]);
+    }
+    const r = findIndex >= 0 ? findRanges[findIndex] : null;
+    if (r) {
+      const box = r.getBoundingClientRect();
+      if (box.top < 60 || box.bottom > innerHeight - 40 || box.left < 0 || box.right > innerWidth) {
+        const el = r.startContainer.parentElement;
+        if (el) el.scrollIntoView({ block: 'center', inline: 'nearest' });
+      }
+    }
+    send('find:' + findRanges.length + ':' + (findIndex + 1));
+  };
+  Object.defineProperty(window, '__hafifBul', {
+    value: (query, back) => {
+      query = String(query || '');
+      if (!query) {
+        findActive = false; findQuery = ''; findRanges = []; findIndex = -1;
+        if (HL) { CSS.highlights.delete('hafif-bul'); CSS.highlights.delete('hafif-bul-secili'); }
+        return;
+      }
+      findStyle();
+      findActive = true;
+      if (query !== findQuery || !findRanges.length || !findRanges[0].startContainer.isConnected) {
+        findQuery = query;
+        findRanges = collect(query);
+        // İlk eşleşme: ekranda görünenlerden ilki.
+        findIndex = findRanges.length ? 0 : -1;
+        const first = findRanges.findIndex((r) => r.getBoundingClientRect().bottom > 0);
+        if (first > 0) findIndex = first;
+        if (back && findIndex >= 0) findIndex = (findIndex - 1 + findRanges.length) % findRanges.length;
+      } else if (findRanges.length) {
+        findIndex = (findIndex + (back ? -1 : 1) + findRanges.length) % findRanges.length;
+      }
+      paint();
+    },
+  });
 
   // Sitenin simgesi (favicon): yer imlerinde, sekmede ve menüde gösterilir.
   let lastIcon = '';
