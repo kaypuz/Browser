@@ -27,6 +27,8 @@ pub struct Tab {
     pub muted: bool,
     /// Sekmede şu an ses/video çalıyor.
     pub audible: bool,
+    /// Okuma modu açık.
+    pub reader: bool,
 }
 
 #[derive(Debug, Default)]
@@ -66,6 +68,7 @@ impl TabStrip {
             pinned: false,
             muted: false,
             audible: false,
+            reader: false,
         });
         id
     }

@@ -136,6 +136,27 @@
   .sg .u { flex: 1 1 0; min-width: 0; color: var(--muted); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .sg .bmk { color: var(--star); fill: currentColor; width: 12px; height: 12px; flex: none; }
 
+  /* Okuma modu düğmesi: http(s) sayfalarında adres çubuğunun sağında. */
+  #reader-btn { display: none; position: absolute; right: 32px; width: 28px; height: 28px; border-radius: 50%; place-items: center; color: var(--muted); }
+  #reader-btn:hover { background: var(--tab-hover); }
+  #reader-btn.on { color: var(--accent); background: var(--soft); }
+  body.can-read #reader-btn { display: grid; }
+  body.can-read #address { padding-right: 66px; }
+  body.can-read #zoom-pill { right: 62px; }
+  body.can-read.zoomed #address { padding-right: 122px; }
+
+  /* "Yeni sürüm var" bandı: 36px. */
+  #update-bar { display: none; height: 36px; align-items: center; gap: 10px; padding: 0 12px; border-bottom: 1px solid var(--field-border);
+    background: var(--soft); font-size: 13px; }
+  body.update #update-bar { display: flex; }
+  body.update #toolbar, body.update #bookmarks { border-bottom: 0; }
+  body.suggesting #update-bar { visibility: hidden; }
+  #update-bar img { width: 18px; height: 18px; }
+  #update-bar .grow { flex: 1; }
+  #update-bar button { height: 26px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--field-border); background: var(--panel); }
+  #update-bar button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  :root.dark #update-bar button.primary { color: #202124; }
+
   /* Sayfada bul: araç çubuğunun altında 40px'lik bant. */
   #findbar { display: none; height: 40px; align-items: center; gap: 6px; padding: 0 10px; border-bottom: 1px solid var(--field-border); }
   body.finding #findbar { display: flex; }
@@ -412,6 +433,9 @@
       <span id="private-pill"><svg viewBox="0 0 24 24"><use href="#i-mask"/></svg>Gizli</span>
       <input id="address" type="text" spellcheck="false" autocomplete="off"
              placeholder="Ara veya adres yaz" aria-label="Adres ve arama çubuğu">
+      <button id="reader-btn" title="Okuma modu (F9)" aria-label="Okuma modu" aria-pressed="false">
+        <svg viewBox="0 0 24 24"><path d="M2 5h6a4 4 0 0 1 4 4v11a3 3 0 0 0-3-3H2zM22 5h-6a4 4 0 0 0-4 4v11a3 3 0 0 1 3-3h7z"/></svg>
+      </button>
       <button id="zoom-pill" title="Yakınlaştırmayı sıfırla (Ctrl+0)" aria-label="Yakınlaştırmayı sıfırla"></button>
       <button id="star" title="Yer imlerine ekle (Ctrl+D)" aria-label="Yer imlerine ekle" aria-pressed="false">
         <svg viewBox="0 0 24 24"><path d="m12 2.8 2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3-4.6-4.4 6.3-.9z"/></svg>
@@ -442,6 +466,13 @@
     <button id="bm-all" title="Tüm yer imleri (Ctrl+Shift+O)">
       <svg viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>Tüm yer imleri
     </button>
+  </div>
+
+  <div id="update-bar" role="status">
+    <img src="__LOGO__" alt=""><span><b id="update-version"></b> çıktı. Kendisi kurulmaz; indirip eskisinin yerine açman yeterli.</span>
+    <span class="grow"></span>
+    <button type="button" class="primary" id="update-open">İndirme sayfasını aç</button>
+    <button type="button" id="update-later">Daha sonra</button>
   </div>
 
   <div id="findbar" role="search" aria-label="Sayfada bul">
@@ -606,6 +637,11 @@
             <div><div class="t">Yer imleri çubuğu</div><div class="d">Adres çubuğunun altında · Ctrl+Shift+B</div></div>
             <input type="checkbox" class="switch" id="s-bmbar" aria-label="Yer imleri çubuğu">
           </div>
+          <div class="opt" data-keys="yer imi içe aktar chrome edge brave tarayıcı">
+            <div><div class="t">Yer imlerini içe aktar</div><div class="d" id="import-info">Chrome, Edge, Brave gibi tarayıcılardan</div></div>
+            <select class="set-field" id="import-source" aria-label="Aktarılacak tarayıcı" style="max-width:170px"></select>
+            <button type="button" class="set-btn" id="import-go">Aktar</button>
+          </div>
           <div class="opt" data-keys="geçmiş kaydet">
             <div><div class="t">Geçmişi kaydet</div><div class="d">Gizli sekmeler hiçbir zaman kaydedilmez</div></div>
             <input type="checkbox" class="switch" id="s-history" aria-label="Geçmişi kaydet">
@@ -631,6 +667,14 @@
             <img src="__LOGO__" alt="">
             <div><div class="t">Hafif <span id="version"></span></div>
               <div class="d">Rust ile yazılmış, az RAM ve ekran kartı belleği kullanan tarayıcı.</div></div>
+          </div>
+          <div class="opt" data-keys="güncelleme yeni sürüm denetle">
+            <div><div class="t">Yeni sürümü haber ver</div><div class="d">Günde bir kez bakar; kendisi indirip kurmaz</div></div>
+            <input type="checkbox" class="switch" id="s-updates" aria-label="Yeni sürümü haber ver">
+          </div>
+          <div class="opt" data-keys="güncelleme yeni sürüm denetle şimdi">
+            <div><div class="t">Güncelleme</div><div class="d" id="update-info"></div></div>
+            <button type="button" class="set-btn" id="update-check">Şimdi denetle</button>
           </div>
         </section>
       </div>
@@ -830,6 +874,13 @@
     star.title = starLabel;
     star.setAttribute('aria-label', starLabel);
 
+    const canRead = /^https?:/i.test(url);
+    document.body.classList.toggle('can-read', canRead);
+    $('reader-btn').classList.toggle('on', !!(tab && tab.reader));
+    $('reader-btn').setAttribute('aria-pressed', String(!!(tab && tab.reader)));
+    const upd = state.update && state.update.available;
+    document.body.classList.toggle('update', !!upd && !state.panel);
+    $('update-version').textContent = upd ? `Hafif ${upd}` : '';
     const zoom = tab && tab.zoom ? tab.zoom : 100;
     document.body.classList.toggle('zoomed', zoom !== 100);
     $('zoom-pill').textContent = '%' + zoom;
@@ -1175,6 +1226,21 @@
     $('s-bmbar').checked = s.show_bookmarks_bar;
     $('s-history').checked = s.save_history;
     $('s-https').checked = !!s.https_only;
+    $('s-updates').checked = s.check_updates !== false;
+    const up = state.update || {};
+    $('update-check').disabled = !!up.checking;
+    $('update-info').textContent = up.checking ? 'Denetleniyor…'
+      : up.newer ? `Yeni sürüm var: Hafif ${up.latest}`
+      : up.last_check ? `Hafif güncel · son denetim ${ago(up.last_check)}` : 'Henüz denetlenmedi';
+    const sources = state.import_sources || [];
+    const sel = $('import-source');
+    const keep = sel.value;
+    sel.replaceChildren(...sources.map((name, i) => new Option(name, String(i))));
+    if (sources.length) sel.value = keep !== '' && sources[Number(keep)] ? keep : '0';
+    sel.disabled = !sources.length;
+    $('import-go').disabled = !sources.length;
+    $('import-info').textContent = sources.length ? 'Chrome, Edge, Brave gibi tarayıcılardan; zaten olanlar atlanır'
+      : 'Bu bilgisayarda Chrome, Edge ya da Brave yer imi bulunamadı';
     $('s-clearexit').checked = !!s.clear_on_exit;
     const perms = s.permissions || {};
     for (const sel of document.querySelectorAll('select.perm')) sel.value = perms[sel.dataset.perm] || 'ask';
@@ -1205,6 +1271,7 @@
         show_bookmarks_bar: $('s-bmbar').checked,
         save_history: $('s-history').checked,
         https_only: $('s-https').checked,
+        check_updates: $('s-updates').checked,
         clear_on_exit: $('s-clearexit').checked,
         permissions: Object.fromEntries([...document.querySelectorAll('select.perm')].map((sel) => [sel.dataset.perm, sel.value])),
       },
@@ -1537,6 +1604,11 @@
   $('find-close').addEventListener('click', () => send('find-close'));
 
   $('zoom-pill').addEventListener('click', () => send('zoom-reset'));
+  $('reader-btn').addEventListener('click', () => send('reader'));
+  $('update-open').addEventListener('click', () => send('open-update'));
+  $('update-later').addEventListener('click', () => send('dismiss-update'));
+  $('update-check').addEventListener('click', () => send('check-update'));
+  $('import-go').addEventListener('click', () => send('import-bookmarks', { source: Number($('import-source').value) }));
   $('m-zoom-in').addEventListener('click', () => send('zoom-in'));
   $('m-zoom-out').addEventListener('click', () => send('zoom-out'));
   $('dl-button').addEventListener('click', () => togglePanel('downloads'));
@@ -1558,7 +1630,7 @@
       ? 'Bağlantı güvenli: bu siteyle aranda giden bilgiler şifrelenir.'
       : 'Bu site güvenli değil: bağlantı şifrelenmiyor. Şifre ya da kart bilgisi girme.');
   });
-  for (const id of ['s-engine', 's-restore', 's-lowmem', 's-gpu', 's-adblock', 's-forcedark', 's-bmbar', 's-history', 's-sleep', 's-https', 's-clearexit']) {
+  for (const id of ['s-engine', 's-restore', 's-lowmem', 's-gpu', 's-adblock', 's-forcedark', 's-bmbar', 's-history', 's-sleep', 's-https', 's-clearexit', 's-updates']) {
     $(id).addEventListener('change', saveSettings);
   }
   $('s-sleep').addEventListener('input', () => { $('sleep-val').textContent = sleepText(SLEEP_STEPS[Number($('s-sleep').value)]); });
@@ -1609,6 +1681,7 @@
     else if (mod && key === 'f') send('find-open');
     else if ((mod && key === 'g') || key === 'F3') { if (state.find_open) window.hafif.findAgain(e.shiftKey); else send('find-open'); }
     else if (mod && key === 'p') send('print');
+    else if (key === 'F9') send('reader');
     else if (mod && key === 'j') togglePanel('downloads');
     else if (mod && (key === '+' || key === '=')) send('zoom-in');
     else if (mod && key === '-') send('zoom-out');

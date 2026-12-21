@@ -52,6 +52,8 @@ pub struct Settings {
     pub clear_on_exit: bool,
     /// Kamera, mikrofon, konum… isteklerine verilecek cevap.
     pub permissions: SitePermissions,
+    /// Günde bir kez yeni Hafif sürümü var mı diye bak (sadece haber verir, kendisi kurmaz).
+    pub check_updates: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +82,7 @@ impl Default for Settings {
             https_only: false,
             clear_on_exit: false,
             permissions: SitePermissions::default(),
+            check_updates: true,
         }
     }
 }
@@ -120,6 +123,8 @@ pub struct Paths {
     pub downloads: PathBuf,
     /// Site başına yakınlaştırma.
     pub zoom: PathBuf,
+    /// Güncelleme denetiminin durumu.
+    pub update: PathBuf,
 }
 
 impl Paths {
@@ -139,6 +144,7 @@ impl Paths {
             history: data.join("history.json"),
             downloads: data.join("downloads.json"),
             zoom: data.join("zoom.json"),
+            update: data.join("update.json"),
         }
     }
 }

@@ -15,11 +15,13 @@ use crate::adfilter::{self, Compiled, ListInfo, ListStore};
 use crate::blocker::AdBlocker;
 use crate::config::{self, Paths, SEARCH_ENGINES, Session, Settings, Theme};
 use crate::downloads::{self, Downloads};
+use crate::import;
 use crate::launch::Launch;
 use crate::library::{self, Bookmark, Bookmarks, History};
 use crate::platform;
 use crate::security::{self, SitePermissions};
 use crate::tabs::{TabId, TabStrip};
+use crate::update::{self, UpdateState};
 use crate::zoom::{self, Zoom};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -39,6 +41,8 @@ const BOOKMARKS_BAR_HEIGHT: f64 = 28.0;
 const MENU_WIDTH: f64 = 340.0;
 /// "Sayfada bul" çubuğu açıkken arayüz bu kadar uzar.
 const FIND_BAR_HEIGHT: f64 = 40.0;
+/// "Yeni sürüm var" bandının yüksekliği.
+const UPDATE_BAR_HEIGHT: f64 = 36.0;
 /// Adres çubuğunda gösterilen en fazla öneri.
 const MAX_SUGGESTIONS: usize = 7;
 /// Aranan metnin en fazla uzunluğu.
@@ -115,6 +119,8 @@ pub enum UserEvent {
     AdListDownloaded(Result<Compiled, String>),
     /// Reklam kuralları derlendi (ya da derlenemedi).
     AdRulesReady(bool),
+    /// Güncelleme denetimi bitti: son sürüm ya da hata.
+    UpdateChecked(Result<String, String>),
 }
 
 /// Arayüzden (chrome.html) gelen komutlar.
@@ -230,6 +236,14 @@ enum ChromeCommand {
     ClearDownloads,
     /// Çerezleri ve site verilerini hemen siler.
     ClearSiteData,
+    CheckUpdate,
+    DismissUpdate,
+    OpenUpdate,
+    ImportBookmarks {
+        source: usize,
+    },
+    /// Okuma modunu açar/kapatır.
+    Reader,
     /// Kapatılan sekmeyi geri açar. `index` yoksa en son kapatılanı.
     ReopenClosed {
         #[serde(default)]
@@ -263,6 +277,7 @@ struct TabView<'a> {
     audible: bool,
     /// Yakınlaştırma yüzdesi.
     zoom: u32,
+    reader: bool,
 }
 
 #[derive(Serialize)]
@@ -286,6 +301,21 @@ struct ChromeState<'a> {
     top: f64,
     find_open: bool,
     downloads_running: usize,
+    update: UpdateView<'a>,
+    /// Yer imi aktarılabilecek tarayıcılar (Ayarlar açılınca bulunur).
+    import_sources: Vec<&'a str>,
+}
+
+#[derive(Serialize)]
+struct UpdateView<'a> {
+    /// Bildirim bandında gösterilecek yeni sürüm.
+    available: Option<&'a str>,
+    latest: &'a str,
+    /// Bulunan sürüm şu ankinden yeni mi (bildirim kapatılmış olsa da).
+    newer: bool,
+    checking: bool,
+    /// Son denetim, Unix saniyesi; 0 = hiç.
+    last_check: u64,
 }
 
 #[derive(Serialize)]
@@ -412,6 +442,11 @@ pub struct Browser {
     /// Sekmede en son https'ye çevrilen site ve zamanı (https'ten http'ye geri dönen
     /// sitelerde sonsuz döngüye girmemek için).
     https_tried: HashMap<TabId, (String, Instant)>,
+    update: UpdateState,
+    update_checking: bool,
+    /// Kullanıcı "şimdi denetle" dediyse sonuç bildirilir.
+    update_manual: bool,
+    import_sources: Vec<import::Source>,
 }
 
 /// Sayfanın bildirdiği sınıf ve kimlik adları (kozmetik genel kurallar için).
@@ -474,6 +509,7 @@ impl Browser {
         let bookmarks: Bookmarks = config::load(&paths.bookmarks);
         let history: History = config::load(&paths.history);
         let zoom: Zoom = config::load(&paths.zoom);
+        let update: UpdateState = config::load(&paths.update);
         let downloads = config::load::<Downloads>(&paths.downloads).after_load();
 
         let settings_permissions = settings.permissions.clone();
@@ -511,9 +547,14 @@ impl Browser {
             permissions: Arc::new(RwLock::new(settings_permissions)),
             http_allowed: HashSet::new(),
             https_tried: HashMap::new(),
+            update,
+            update_checking: false,
+            update_manual: false,
+            import_sources: Vec::new(),
         };
         browser.load_ad_list();
         browser.restore_or_start();
+        browser.check_update(false);
         Ok(browser)
     }
 
@@ -719,6 +760,7 @@ impl Browser {
         if self.session_dirty {
             self.save_session();
         }
+        self.check_update(false);
         if self.history_dirty {
             self.save_history();
         }
@@ -736,7 +778,16 @@ impl Browser {
         } else {
             0.0
         };
-        chrome_height(&self.settings) + find
+        let update = if self.update_bar_shown() && !self.full_chrome() {
+            UPDATE_BAR_HEIGHT
+        } else {
+            0.0
+        };
+        chrome_height(&self.settings) + find + update
+    }
+
+    fn update_bar_shown(&self) -> bool {
+        self.settings.check_updates && self.update.available(env!("CARGO_PKG_VERSION")).is_some()
     }
 
     /// Arayüz pencerenin tamamını kaplıyor mu (panel ya da adres önerileri).
@@ -840,6 +891,7 @@ impl Browser {
                     }
                     if started {
                         t.audible = false;
+                        t.reader = false;
                     }
                     t.loading = started;
                     t.url = url;
@@ -922,6 +974,7 @@ impl Browser {
             UserEvent::AdListDownloaded(result) => self.on_ad_list_downloaded(result),
             UserEvent::AdRulesReady(ok) => self.on_ad_rules_ready(ok),
             UserEvent::Launch(launch) => self.on_launch(launch),
+            UserEvent::UpdateChecked(result) => self.on_update_checked(result),
         }
     }
 
@@ -961,6 +1014,10 @@ impl Browser {
                 }
                 if previous.block_ads != self.settings.block_ads {
                     self.set_ad_block(self.settings.block_ads);
+                }
+                if previous.check_updates != self.settings.check_updates {
+                    self.layout();
+                    self.check_update(false);
                 }
                 if previous.permissions != self.settings.permissions
                     && let Ok(mut rules) = self.permissions.write()
@@ -1080,6 +1137,24 @@ impl Browser {
                     Err(_) => "Site verileri silinemedi",
                 };
                 self.chrome_call("toast", text);
+            }
+            ChromeCommand::CheckUpdate => self.check_update(true),
+            ChromeCommand::DismissUpdate => {
+                self.update.dismissed = self.update.latest.clone();
+                self.save_update_state();
+                self.layout();
+                self.render();
+            }
+            ChromeCommand::OpenUpdate => {
+                self.new_tab(Some(update::RELEASES_PAGE), false, false);
+                self.update.dismissed = self.update.latest.clone();
+                self.save_update_state();
+                self.layout();
+                self.render();
+            }
+            ChromeCommand::ImportBookmarks { source } => self.import_bookmarks(source),
+            ChromeCommand::Reader => {
+                self.run_in_active("window.__hafifOku && window.__hafifOku()");
             }
             ChromeCommand::ClearDownloads => {
                 self.downloads.clear();
@@ -1284,6 +1359,13 @@ impl Browser {
             self.send_site_cosmetics(tab);
             return;
         }
+        if message == "reader-on" || message == "reader-off" {
+            if let Some(t) = self.tabs.get_mut(tab) {
+                t.reader = message == "reader-on";
+                self.render();
+            }
+            return;
+        }
         if message == "audio-on" || message == "audio-off" {
             if let Some(t) = self.tabs.get_mut(tab) {
                 let audible = message == "audio-on";
@@ -1364,6 +1446,9 @@ impl Browser {
             "zoom-reset" => self.change_zoom(None),
             "print" => self.print(),
             "downloads" => self.set_panel(Some(Panel::Downloads)),
+            "reader-none" => {
+                self.chrome_call("toast", "Bu sayfada okuma moduna uygun bir yazı bulunamadı");
+            }
             "reload" => self.reload(),
             "back" => self.run_in_active("history.back()"),
             "forward" => self.run_in_active("history.forward()"),
@@ -1732,6 +1817,9 @@ impl Browser {
         if panel == Some(Panel::Downloads) {
             self.send_downloads();
         }
+        if panel == Some(Panel::Settings) {
+            self.import_sources = import::find_sources();
+        }
         if matches!(panel, Some(Panel::History | Panel::Settings | Panel::Menu)) {
             self.history_query.clear();
             self.send_history();
@@ -1788,6 +1876,7 @@ impl Browser {
                     muted: t.muted,
                     audible: t.audible,
                     zoom: zoom::percent(self.zoom_level(t.private, &t.url)),
+                    reader: t.reader,
                 })
                 .collect(),
             active: self.tabs.active(),
@@ -1822,6 +1911,22 @@ impl Browser {
                 .iter()
                 .filter(|d| d.state == downloads::State::Running)
                 .count(),
+            update: UpdateView {
+                available: if self.settings.check_updates {
+                    self.update.available(env!("CARGO_PKG_VERSION"))
+                } else {
+                    None
+                },
+                latest: &self.update.latest,
+                newer: update::is_newer(&self.update.latest, env!("CARGO_PKG_VERSION")),
+                checking: self.update_checking,
+                last_check: self.update.last_check,
+            },
+            import_sources: self
+                .import_sources
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect(),
         };
         if let Ok(json) = serde_json::to_string(&state) {
             let _ = self
@@ -1867,6 +1972,101 @@ impl Browser {
         }
         self.render();
         true
+    }
+
+    /// Günde bir kez (ya da `manual` ise hemen) yeni sürüm var mı diye arka planda bakar.
+    fn check_update(&mut self, manual: bool) {
+        self.update_manual |= manual;
+        if self.update_checking
+            || (!manual && (!self.settings.check_updates || !self.update.due(unix_now())))
+        {
+            return;
+        }
+        self.update_checking = true;
+        let proxy = self.proxy.clone();
+        let started = std::thread::Builder::new()
+            .name("guncelleme".into())
+            .spawn(move || {
+                let _ = proxy.send_event(UserEvent::UpdateChecked(update::fetch_latest()));
+            });
+        if started.is_err() {
+            self.update_checking = false;
+        }
+        if manual {
+            self.render();
+        }
+    }
+
+    fn on_update_checked(&mut self, result: Result<String, String>) {
+        self.update_checking = false;
+        let manual = std::mem::take(&mut self.update_manual);
+        let now = unix_now();
+        let current = env!("CARGO_PKG_VERSION");
+        match result {
+            Ok(latest) => {
+                self.update.last_check = now;
+                self.update.latest = latest;
+                if manual {
+                    // Elle denetlenince, daha önce kapatılan bildirim de yeniden gösterilir.
+                    self.update.dismissed.clear();
+                    let text = if update::is_newer(&self.update.latest, current) {
+                        format!("Yeni sürüm var: Hafif {}", self.update.latest)
+                    } else {
+                        format!("Hafif güncel (sürüm {current})")
+                    };
+                    self.chrome_call("toast", &text);
+                }
+            }
+            Err(err) => {
+                eprintln!("hafif: güncelleme denetlenemedi: {err}");
+                // Bir saat sonra yeniden denensin.
+                self.update.last_check =
+                    now.saturating_sub(update::CHECK_EVERY - update::RETRY_AFTER);
+                if manual {
+                    self.chrome_call(
+                        "toast",
+                        "Güncelleme denetlenemedi (internet bağlantısını kontrol et)",
+                    );
+                }
+            }
+        }
+        self.save_update_state();
+        self.layout();
+        self.render();
+    }
+
+    fn save_update_state(&self) {
+        if let Err(err) = config::save(&self.paths.update, &self.update) {
+            eprintln!("hafif: güncelleme durumu kaydedilemedi: {err}");
+        }
+    }
+
+    /// Seçilen tarayıcının yer imlerini sona ekler; zaten olanlar atlanır.
+    fn import_bookmarks(&mut self, source: usize) {
+        let Some(src) = self.import_sources.get(source) else {
+            return;
+        };
+        let name = src.name.clone();
+        let text = match import::read_bookmarks(&src.file) {
+            Ok(list) => {
+                let total = list.len();
+                let added = list
+                    .iter()
+                    .filter(|(url, title)| self.bookmarks.add(url, title))
+                    .count();
+                if added > 0 {
+                    self.save_bookmarks();
+                }
+                match (total, added) {
+                    (0, _) => format!("{name}: aktarılacak yer imi yok"),
+                    (_, 0) => format!("{name}: yer imlerinin hepsi zaten Hafif'te"),
+                    _ => format!("{name}: {added} yer imi aktarıldı"),
+                }
+            }
+            Err(err) => format!("{name}: {err}"),
+        };
+        self.chrome_call("toast", &text);
+        self.render();
     }
 
     /// Adres çubuğuna yazılan metne uyan yer imleri ve geçmiş.

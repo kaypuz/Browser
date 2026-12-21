@@ -107,6 +107,17 @@ Sol üst köşedeki **Hafif logosuna** tıkla (ya da **Ctrl+Shift+A**). Sayfa sa
   "PDF olarak kaydet" / "Microsoft Print to PDF" / "Print to File" seç.
 - Hepsi Hafif menüsünden de açılır.
 
+## Kolaylık
+
+- **Okuma modu (F9 ya da adres çubuğundaki kitap düğmesi):** sayfadaki asıl yazı reklamsız, menüsüz,
+  büyük ve rahat bir yazı tipiyle açılır. Esc ya da aynı düğme kapatır.
+- **Yer imlerini içe aktar** (Ayarlar → Yer imleri ve geçmiş): bilgisayardaki Chrome, Edge, Brave,
+  Chromium ya da Vivaldi profilleri listelenir; seçip "Aktar"a basınca yer imleri (klasörleri düzleştirilerek)
+  eklenir. Zaten olanlar atlanır, o tarayıcıya hiçbir şey yazılmaz.
+- **Güncelleme bildirimi:** Hafif günde bir kez GitHub'daki son sürüme bakar. Yeni sürüm varsa araç
+  çubuğunun altında bir bant çıkar: "İndirme sayfasını aç" ya da "Daha sonra". Hafif kendini indirip
+  kurmaz. Ayarlar → Hakkında'dan kapatılabilir ya da "Şimdi denetle" ile hemen bakılabilir.
+
 ## Gizlilik ve güvenlik
 
 - Adres çubuğunun solunda **kilit** (https: bağlantı şifreli) ya da kırmızı **uyarı** (http: şifresiz)
@@ -198,6 +209,7 @@ karşılaştırman en doğrusu.
 | Ctrl+artı / Ctrl+eksi / Ctrl+0 | Yakınlaştır / uzaklaştır / %100 |
 | Ctrl+J | İndirilenler |
 | Ctrl+P | Yazdır / PDF olarak kaydet |
+| F9 | Okuma modu |
 | Ctrl+L veya F6 | Adres çubuğuna git |
 | F5 / Ctrl+R | Yenile |
 | Alt+Sol / Alt+Sağ | Geri / İleri |
@@ -233,7 +245,7 @@ cargo test -- --ignored        # reklam listesini gerçekten indiren test (inter
 
 - Site bazında reklam engelleyici istisnası (şimdilik kalkan tüm siteler için açar/kapatır)
 - Reklam önleyici sayfa betikleri (scriptlet) ve gömülü çerçevelerde kutu gizleme
-- Yer imi klasörleri ve tarayıcılardan yer imi aktarma
+- Yer imi klasörleri (aktarılan klasörler düzleştirilir)
 - Eklentiler
 - Açılır pencereler (ör. "Google ile giriş yap") ayrı pencere yerine yeni sekmede açılır;
   bazı giriş akışları bu yüzden çalışmayabilir.
@@ -253,9 +265,11 @@ src/
   downloads.rs   indirilenler listesi; dosyayı açma / klasörde gösterme (test edilir)
   zoom.rs        site başına yakınlaştırma (test edilir)
   security.rs    "her zaman HTTPS" kuralı ve site izinleri (test edilir)
+  update.rs      günlük güncelleme denetimi (test edilir)
+  import.rs      Chrome / Edge / Brave yer imlerini okuma (test edilir)
   platform.rs    Windows / Linux'a özel kaynak ve tema ayarları
   ui/chrome.html sekme çubuğu, adres ve yer imleri çubuğu; ayarlar, yer imleri, geçmiş sayfaları
-  ui/content.js  sayfalara eklenen kısayol, koyu mod ve reklam kutusu gizleme betiği
+  ui/content.js  sayfalara eklenen kısayol, sayfada bul, okuma modu, koyu mod ve reklam kutusu gizleme betiği
 assets/          logo (hafif.svg) ve ondan üretilen simgeler
 build.rs         Windows'ta simgeyi .exe'ye gömer
 ```

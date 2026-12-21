@@ -42,6 +42,8 @@
     } else if (key === 'F5' && HANDLE_RELOAD) action = 'reload';
     else if (key === 'F6') action = 'focus-address';
     else if (key === 'F3') action = e.shiftKey ? 'find-prev' : 'find-next';
+    else if (key === 'F9') { e.preventDefault(); toggleReader(); return; }
+    else if (key === 'Escape' && readerEl) { toggleReader(); return; }
     else if (key === 'Escape' && findActive) send('find-close');
 
     if (action) {
@@ -341,5 +343,134 @@
       }
     },
   });
+  // Okuma modu (F9 ya da adres çubuğundaki kitap düğmesi): sayfadaki yazı reklamsız,
+  // sade bir görünümde açılır. Sayfanın kendisine dokunulmaz; üstüne bir katman konur.
+  // Katmana sadece metin, başlık, liste, resim ve bağlantı kopyalanır (betik ve olay yok).
+  let readerEl = null;
+  let readerOverflow = '';
+  const KEEP = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'PRE', 'CODE',
+    'EM', 'STRONG', 'B', 'I', 'U', 'A', 'IMG', 'FIGURE', 'FIGCAPTION', 'BR', 'HR', 'TABLE', 'THEAD', 'TBODY',
+    'TR', 'TD', 'TH', 'SUP', 'SUB', 'DL', 'DT', 'DD', 'MARK', 'SMALL', 'S', 'DEL', 'INS', 'KBD', 'Q', 'CITE', 'TIME']);
+  const DROP = 'script,style,noscript,template,iframe,form,button,input,select,textarea,nav,aside,footer,' +
+    'svg,canvas,video,audio,object,embed,dialog,[hidden],[aria-hidden="true"],[role="navigation"],[role="complementary"]';
+  const NOISE = /(^|[\s_-])(share|social|related|comment|promo|advert|ads?|sponsor|newsletter|subscribe|cookie|banner|popup|modal|sidebar)([\s_-]|$)/i;
+  const paragraphScore = (el) => {
+    let score = 0;
+    for (const p of el.querySelectorAll('p')) {
+      const n = p.textContent.trim().length;
+      if (n > 40) score += n;
+    }
+    return score;
+  };
+  const findArticle = () => {
+    let best = null;
+    let bestScore = 0;
+    for (const el of document.querySelectorAll('article, main, [role="main"], [itemprop="articleBody"], .post-content, .entry-content, .article-body, #content')) {
+      const score = paragraphScore(el);
+      if (score > bestScore) { best = el; bestScore = score; }
+    }
+    if (bestScore < 600) {
+      const parents = new Map();
+      for (const p of document.querySelectorAll('p')) {
+        const n = p.textContent.trim().length;
+        if (n > 40 && p.parentElement) parents.set(p.parentElement, (parents.get(p.parentElement) || 0) + n);
+      }
+      for (const [el, score] of parents) if (score > bestScore) { best = el; bestScore = score; }
+    }
+    return bestScore >= 600 ? best : null;
+  };
+  const copyClean = (node, depth) => {
+    if (depth > 40) return null;
+    if (node.nodeType === 3) return document.createTextNode(node.data);
+    if (node.nodeType !== 1 || node.matches(DROP)) return null;
+    const hint = (typeof node.className === 'string' ? node.className : '') + ' ' + (node.id || '');
+    if (NOISE.test(hint) && node.tagName !== 'ARTICLE') return null;
+    const tag = node.tagName;
+    if (tag === 'IMG') {
+      const src = node.currentSrc || node.src;
+      if (!/^(https?:|data:image\/)/i.test(src) || (node.naturalWidth && node.naturalWidth < 60)) return null;
+      const img = document.createElement('img');
+      img.src = src;
+      img.alt = node.alt || '';
+      return img;
+    }
+    const out = KEEP.has(tag) ? document.createElement(tag.toLowerCase()) : document.createDocumentFragment();
+    if (tag === 'A' && /^https?:/i.test(node.href)) out.setAttribute('href', node.href);
+    for (const child of node.childNodes) {
+      const copy = copyClean(child, depth + 1);
+      if (copy) out.append(copy);
+    }
+    // İçi boşalan bloklar atılır.
+    if (out.nodeType === 1 && !['BR', 'HR', 'TD', 'TH'].includes(tag) && !out.textContent.trim() && !out.querySelector('img')) return null;
+    return out;
+  };
+  const READER_CSS = `
+    :host { all: initial; }
+    .page { position: fixed; inset: 0; overflow: auto; background: var(--bg); color: var(--fg);
+      font: 20px/1.7 Georgia, "Noto Serif", "DejaVu Serif", serif; }
+    .col { max-width: 700px; margin: 0 auto; padding: 48px 24px 96px; }
+    .site { font: 14px system-ui, sans-serif; color: var(--muted); margin-bottom: 8px; }
+    h1.title { font-size: 34px; line-height: 1.25; margin: 0 0 28px; }
+    h1, h2, h3, h4 { line-height: 1.3; }
+    a { color: var(--link); }
+    img { max-width: 100%; height: auto; display: block; margin: 20px auto; border-radius: 6px; }
+    figcaption { font-size: 15px; color: var(--muted); text-align: center; }
+    pre { overflow: auto; font-size: 15px; background: var(--code); padding: 12px; border-radius: 6px; }
+    code { font-size: .9em; }
+    blockquote { margin: 20px 0; padding-left: 18px; border-left: 3px solid var(--muted); color: var(--muted); }
+    table { border-collapse: collapse; font-size: 16px; } td, th { border: 1px solid var(--code); padding: 4px 8px; }
+    .close { position: fixed; top: 14px; right: 18px; font: 14px system-ui, sans-serif; padding: 8px 14px;
+      border-radius: 8px; border: 1px solid var(--muted); background: var(--bg); color: var(--fg); cursor: pointer; }`;
+  const toggleReader = () => {
+    if (readerEl) {
+      readerEl.remove();
+      readerEl = null;
+      document.documentElement.style.overflow = readerOverflow;
+      updateDark();
+      send('reader-off');
+      return;
+    }
+    const article = findArticle();
+    if (!article) { send('reader-none'); return; }
+    const dark = forceDark || matchMedia('(prefers-color-scheme: dark)').matches;
+    setStyle(false); // sayfanın renk çevirmesi okuma katmanını bozmasın
+    readerEl = document.createElement('hafif-okuma');
+    const root = readerEl.attachShadow({ mode: 'closed' });
+    const style = document.createElement('style');
+    style.textContent = READER_CSS + (dark
+      ? ':host{--bg:#1e1f22;--fg:#e4e4e4;--muted:#9a9a9a;--link:#8ab4f8;--code:#2c2d31}'
+      : ':host{--bg:#fbf8f1;--fg:#25221c;--muted:#6f6a60;--link:#1a5fb4;--code:#efe9dc}');
+    const page = document.createElement('div');
+    page.className = 'page';
+    const col = document.createElement('div');
+    col.className = 'col';
+    const site = document.createElement('div');
+    site.className = 'site';
+    site.textContent = location.hostname.replace(/^www\./, '');
+    col.append(site);
+    const heading = (document.querySelector('h1') || {}).textContent || document.title;
+    const body = copyClean(article, 0) || document.createDocumentFragment();
+    const firstH1 = body.querySelector && body.querySelector('h1');
+    if (!firstH1 && heading.trim()) {
+      const h = document.createElement('h1');
+      h.className = 'title';
+      h.textContent = heading.trim();
+      col.append(h);
+    } else if (firstH1) firstH1.className = 'title';
+    col.append(body);
+    const close = document.createElement('button');
+    close.className = 'close';
+    close.textContent = 'Okuma modundan çık (Esc)';
+    close.addEventListener('click', toggleReader);
+    page.append(col);
+    root.append(style, page, close);
+    readerOverflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+    document.documentElement.append(readerEl);
+    readerEl.style.cssText = 'position:fixed!important;inset:0!important;z-index:2147483647!important;display:block!important';
+    send('reader-on');
+  };
+  Object.defineProperty(window, '__hafifOku', { value: toggleReader });
+
   send('cosmetic');
 })();

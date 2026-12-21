@@ -7,11 +7,13 @@ mod blocker;
 mod browser;
 mod config;
 mod downloads;
+mod import;
 mod launch;
 mod library;
 mod platform;
 mod security;
 mod tabs;
+mod update;
 mod zoom;
 
 use browser::{Browser, UserEvent};
