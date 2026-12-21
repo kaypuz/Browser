@@ -163,6 +163,29 @@ enum ChromeCommand {
         url: String,
     },
     ClearHistory,
+    TogglePin {
+        id: TabId,
+    },
+    ToggleMute {
+        id: TabId,
+    },
+    MoveTab {
+        id: TabId,
+        to: usize,
+    },
+    /// Ctrl+1…9.
+    SelectTab {
+        index: usize,
+    },
+    DuplicateTab {
+        id: TabId,
+    },
+    ReloadTab {
+        id: TabId,
+    },
+    CloseOtherTabs {
+        id: TabId,
+    },
     /// Kapatılan sekmeyi geri açar. `index` yoksa en son kapatılanı.
     ReopenClosed {
         #[serde(default)]
@@ -190,6 +213,9 @@ struct TabView<'a> {
     asleep: bool,
     private: bool,
     icon: &'a str,
+    pinned: bool,
+    muted: bool,
+    audible: bool,
 }
 
 #[derive(Serialize)]
@@ -550,6 +576,9 @@ impl Browser {
             .map(|(i, url)| {
                 let id = self.tabs.open(url, true, now);
                 let icon = self.history.icon_for(url).unwrap_or_default().to_string();
+                if session.pinned.get(i).copied().unwrap_or(false) {
+                    self.tabs.set_pinned(id, true);
+                }
                 if let Some(tab) = self.tabs.get_mut(id) {
                     tab.icon = icon;
                     if let Some(title) = session.titles.get(i) {
@@ -688,12 +717,22 @@ impl Browser {
                     if started && url_host(&t.url) != url_host(&url) {
                         t.icon.clear();
                     }
+                    if started {
+                        t.audible = false;
+                    }
                     t.loading = started;
                     t.url = url;
                     self.session_dirty = true;
                 }
                 if !started {
                     self.record_visit(tab);
+                    // Sessize alınmış sekmede yeni sayfa da sessiz açılsın.
+                    if self.tabs.get(tab).is_some_and(|t| t.muted)
+                        && let Some(view) = self.views.get(&tab)
+                    {
+                        let _ =
+                            view.evaluate_script("window.__hafifSes && window.__hafifSes(true)");
+                    }
                 }
                 // Sayfa betiği sekme açılırkenki ayarla oluşur; her yeni sayfada güncelini bildir.
                 if let Some(view) = self.views.get(&tab) {
@@ -854,6 +893,45 @@ impl Browser {
                 self.render();
             }
             ChromeCommand::ReopenClosed { index } => self.reopen_closed(index),
+            ChromeCommand::TogglePin { id } => {
+                let pinned = self.tabs.get(id).is_some_and(|t| t.pinned);
+                if self.tabs.set_pinned(id, !pinned) {
+                    self.session_dirty = true;
+                    self.render();
+                }
+            }
+            ChromeCommand::ToggleMute { id } => self.toggle_mute(id),
+            ChromeCommand::MoveTab { id, to } => {
+                if self.tabs.move_to(id, to) {
+                    self.session_dirty = true;
+                }
+                self.render();
+            }
+            ChromeCommand::SelectTab { index } => self.select_tab(index),
+            ChromeCommand::DuplicateTab { id } => {
+                if let Some(tab) = self.tabs.get(id).filter(|t| is_web_url(&t.url)) {
+                    let (url, private) = (tab.url.clone(), tab.private);
+                    let at = self.tabs.index_of(id).map_or(usize::MAX, |i| i + 1);
+                    self.new_tab(Some(&url), false, private);
+                    if let Some(new) = self.tabs.active() {
+                        self.tabs.move_to(new, at);
+                    }
+                    self.render();
+                }
+            }
+            ChromeCommand::ReloadTab { id } => {
+                if self.tabs.active() == Some(id) {
+                    self.reload();
+                } else if let Some(view) = self.views.get(&id) {
+                    let _ = view.evaluate_script("location.reload()");
+                }
+            }
+            ChromeCommand::CloseOtherTabs { id } => {
+                for other in self.tabs.others(id) {
+                    self.close_tab(other);
+                }
+                self.activate(id);
+            }
             ChromeCommand::ClearHistory => {
                 self.history.clear();
                 self.save_history();
@@ -1014,6 +1092,16 @@ impl Browser {
             self.send_site_cosmetics(tab);
             return;
         }
+        if message == "audio-on" || message == "audio-off" {
+            if let Some(t) = self.tabs.get_mut(tab) {
+                let audible = message == "audio-on";
+                if t.audible != audible {
+                    t.audible = audible;
+                    self.render();
+                }
+            }
+            return;
+        }
         if let Some(icon) = message.strip_prefix("favicon:") {
             self.set_tab_icon(tab, icon);
             return;
@@ -1051,6 +1139,12 @@ impl Browser {
             "fullscreen-off" => self.set_fullscreen(false),
             "close-tab" => self.close_tab(tab),
             "next-tab" => self.cycle(1),
+            "audio-on" | "audio-off" => {}
+            m if m.len() == 5 && m.starts_with("tab-") => {
+                if let Some(n) = m[4..].parse::<usize>().ok().filter(|n| (1..=9).contains(n)) {
+                    self.select_tab(n - 1);
+                }
+            }
             "prev-tab" => self.cycle(-1),
             "reload" => self.reload(),
             "back" => self.run_in_active("history.back()"),
@@ -1171,6 +1265,26 @@ impl Browser {
         self.render();
     }
 
+    fn select_tab(&mut self, index: usize) {
+        if let Some(id) = self.tabs.nth(index) {
+            self.activate(id);
+        }
+    }
+
+    /// Sekmenin sesini kapatır/açar. Sayfadaki ses ve videolar susturulur (`ui/content.js`).
+    fn toggle_mute(&mut self, id: TabId) {
+        let Some(tab) = self.tabs.get_mut(id) else {
+            return;
+        };
+        tab.muted = !tab.muted;
+        let muted = tab.muted;
+        if let Some(view) = self.views.get(&id) {
+            let _ =
+                view.evaluate_script(&format!("window.__hafifSes && window.__hafifSes({muted})"));
+        }
+        self.render();
+    }
+
     fn cycle(&mut self, step: isize) {
         if let Some(id) = self.tabs.neighbor(step) {
             self.activate(id);
@@ -1226,6 +1340,7 @@ impl Browser {
         if let Some(tab) = self.tabs.get_mut(id) {
             tab.asleep = true;
             tab.loading = false;
+            tab.audible = false;
         }
     }
 
@@ -1427,6 +1542,9 @@ impl Browser {
                     asleep: t.asleep,
                     private: t.private,
                     icon: &t.icon,
+                    pinned: t.pinned,
+                    muted: t.muted,
+                    audible: t.audible,
                 })
                 .collect(),
             active: self.tabs.active(),
@@ -1481,6 +1599,7 @@ impl Browser {
                 active: tabs.iter().position(|t| Some(t.id) == active).unwrap_or(0),
                 tabs: tabs.iter().map(|t| t.url.clone()).collect(),
                 titles: tabs.iter().map(|t| t.title.clone()).collect(),
+                pinned: tabs.iter().map(|t| t.pinned).collect(),
             }
         } else {
             Session::default()

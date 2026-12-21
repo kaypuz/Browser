@@ -82,6 +82,16 @@ Sol üst köşedeki **Hafif logosuna** tıkla (ya da **Ctrl+Shift+A**). Sayfa sa
 - Son kapatılan 25 sekme hatırlanır (gizli sekmeler hariç); **Ctrl+Shift+T** en son kapatılanı geri açar.
 - Sayfaya ya da araç çubuğuna tıklayınca, veya Esc ile menü kapanır.
 
+## Sekmeler
+
+- Sekmeye **sağ tıkla**: üstte küçük bir çubuk açılır: **Sabitle**, **Sessize al**, **Yenile**,
+  **Çoğalt**, **Diğerlerini kapat**, **Kapat**.
+- **Sabitlenen sekmeler** en solda, sadece simgeyle durur; "Diğerlerini kapat" onlara dokunmaz
+  ve Hafif yeniden açıldığında yine sabit gelir.
+- Sekmeleri **sürükleyip bırakarak** sıralayabilirsin.
+- Ses çalan sekmede **hoparlör** simgesi çıkar; tıklayınca sekme sessize alınır, tekrar tıklayınca açılır.
+- **Ctrl+1 … Ctrl+8** o sıradaki sekmeye, **Ctrl+9** son sekmeye geçer.
+
 ## Görev çubuğu menüsü (Windows)
 
 Görev çubuğunda Hafif simgesine sağ tıklayınca **Yeni sekme** ve **Yeni gizli sekme** çıkar.
@@ -154,6 +164,7 @@ karşılaştırman en doğrusu.
 | Ctrl+Shift+T | Kapatılan sekmeyi geri aç |
 | Ctrl+W | Sekmeyi kapat |
 | Ctrl+Tab / Ctrl+Shift+Tab | Sonraki / önceki sekme |
+| Ctrl+1 … Ctrl+8 / Ctrl+9 | O sıradaki sekme / son sekme |
 | Ctrl+L veya F6 | Adres çubuğuna git |
 | F5 / Ctrl+R | Yenile |
 | Alt+Sol / Alt+Sağ | Geri / İleri |

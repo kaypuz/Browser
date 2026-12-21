@@ -93,6 +93,9 @@ pub struct Session {
     /// `tabs` ile aynı sırada; uyuyan sekmeler açılışta başlıklarıyla görünsün diye.
     pub titles: Vec<String>,
     pub active: usize,
+    /// `tabs` ile aynı sırada: sabitlenmiş sekmeler.
+    #[serde(default)]
+    pub pinned: Vec<bool>,
 }
 
 pub struct Paths {
@@ -174,6 +177,7 @@ mod tests {
             tabs: vec!["https://a.example".into()],
             titles: vec!["A".into()],
             active: 0,
+            pinned: vec![true],
         };
         save(&path, &session).unwrap();
         assert_eq!(load::<Session>(&path), session);
@@ -186,6 +190,7 @@ mod tests {
             serde_json::from_str(r#"{"tabs":["https://a.example"],"active":0}"#).unwrap();
         assert_eq!(s.tabs.len(), 1);
         assert!(s.titles.is_empty());
+        assert!(s.pinned.is_empty());
     }
 
     #[test]

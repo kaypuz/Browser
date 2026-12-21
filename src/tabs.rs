@@ -21,6 +21,12 @@ pub struct Tab {
     pub private: bool,
     /// Sitenin simgesinin adresi (favicon); bilinmiyorsa boş. Gizli sekmede hiç tutulmaz.
     pub icon: String,
+    /// Sabitlenmiş sekmeler en solda, küçük durur.
+    pub pinned: bool,
+    /// Sekmenin sesi kapatıldı.
+    pub muted: bool,
+    /// Sekmede şu an ses/video çalıyor.
+    pub audible: bool,
 }
 
 #[derive(Debug, Default)]
@@ -57,6 +63,9 @@ impl TabStrip {
             last_active: now,
             private,
             icon: String::new(),
+            pinned: false,
+            muted: false,
+            audible: false,
         });
         id
     }
@@ -137,7 +146,61 @@ impl TabStrip {
         self.tabs.iter()
     }
 
-    fn index_of(&self, id: TabId) -> Option<usize> {
+    /// Sabitlenmiş sekme sayısı; hepsi listenin başındadır.
+    fn pinned_count(&self) -> usize {
+        self.tabs.iter().take_while(|t| t.pinned).count()
+    }
+
+    /// Sekmeyi sabitler ya da sabitlemeyi kaldırır; sabitler en solda toplanır.
+    pub fn set_pinned(&mut self, id: TabId, pinned: bool) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if self.tabs[index].pinned == pinned {
+            return false;
+        }
+        let mut tab = self.tabs.remove(index);
+        tab.pinned = pinned;
+        let at = self.pinned_count();
+        self.tabs.insert(at, tab);
+        true
+    }
+
+    /// Sekmeyi `to` sırasına taşır. Sabit sekmeler sabitlerin arasında, diğerleri
+    /// diğerlerinin arasında kalır.
+    pub fn move_to(&mut self, id: TabId, to: usize) -> bool {
+        let Some(from) = self.index_of(id) else {
+            return false;
+        };
+        let tab = self.tabs.remove(from);
+        let pinned = self.pinned_count();
+        let to = if tab.pinned {
+            to.min(pinned)
+        } else {
+            to.clamp(pinned, self.tabs.len())
+        };
+        self.tabs.insert(to, tab);
+        from != to
+    }
+
+    /// Ctrl+1…8: o sıradaki sekme; Ctrl+9: son sekme.
+    pub fn nth(&self, n: usize) -> Option<TabId> {
+        if n >= 8 {
+            return self.tabs.last().map(|t| t.id);
+        }
+        self.tabs.get(n).map(|t| t.id)
+    }
+
+    /// "Diğer sekmeleri kapat": bu sekme ve sabitler dışındakiler.
+    pub fn others(&self, id: TabId) -> Vec<TabId> {
+        self.tabs
+            .iter()
+            .filter(|t| t.id != id && !t.pinned)
+            .map(|t| t.id)
+            .collect()
+    }
+
+    pub fn index_of(&self, id: TabId) -> Option<usize> {
         self.tabs.iter().position(|t| t.id == id)
     }
 }
@@ -164,6 +227,27 @@ mod tests {
         assert_eq!(strip.close(ids[2], now), Some(ids[0]));
         assert_eq!(strip.close(ids[0], now), None);
         assert_eq!(strip.iter().count(), 0);
+    }
+
+    #[test]
+    fn pinned_tabs_stay_on_the_left() {
+        let now = Instant::now();
+        let (mut strip, ids) = strip_with(4, now);
+        assert!(strip.set_pinned(ids[2], true));
+        assert!(strip.set_pinned(ids[3], true));
+        let order: Vec<_> = strip.iter().map(|t| t.id).collect();
+        assert_eq!(order, vec![ids[2], ids[3], ids[0], ids[1]]);
+        // Sabit olmayan sekme sabitlerin arasına giremez.
+        strip.move_to(ids[1], 0);
+        assert_eq!(strip.index_of(ids[1]), Some(2));
+        // Sabit sekme diğerlerinin arasına giremez.
+        strip.move_to(ids[2], 10);
+        assert_eq!(strip.index_of(ids[2]), Some(1));
+        assert!(strip.set_pinned(ids[3], false));
+        assert_eq!(strip.index_of(ids[3]), Some(1));
+        assert_eq!(strip.others(ids[0]), vec![ids[3], ids[1]]);
+        assert_eq!(strip.nth(0), Some(ids[2]));
+        assert_eq!(strip.nth(8), Some(ids[0]));
     }
 
     #[test]

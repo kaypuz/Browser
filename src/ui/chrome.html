@@ -57,6 +57,25 @@
   #new-private { color: var(--private); }
   #drag { flex: 1; height: 100%; }
   @keyframes spin { to { transform: rotate(360deg); } }
+  /* Sabit sekme: sadece simge. Ses düğmesi: çalan ya da susturulan sekmede görünür. */
+  .tab.pinned { flex: 0 0 40px; width: 40px; min-width: 40px; padding: 0; justify-content: center; }
+  .tab.pinned .title, .tab.pinned .close { display: none; }
+  .tab .sound { display: none; width: 20px; height: 20px; border-radius: 50%; place-items: center; flex: none; color: var(--muted); }
+  .tab.audible .sound, .tab.muted .sound { display: grid; }
+  .tab.pinned.audible .sound, .tab.pinned.muted .sound { position: absolute; margin: -18px -22px 0 0; width: 14px; height: 14px; background: var(--strip); }
+  .tab .sound svg { width: 13px; height: 13px; }
+  .tab .sound:hover { background: var(--field-border); color: var(--text); }
+  .tab { position: relative; }
+  .tab.drop-before { box-shadow: inset 2px 0 0 var(--accent); }
+  .tab.dragging { opacity: .5; }
+  /* Sekmeye sağ tıklayınca çıkan eylem çubuğu (araç çubuğunun üstünde durur). */
+  #tab-actions { display: none; position: fixed; top: 38px; z-index: 30; height: 34px; padding: 3px; gap: 2px; align-items: center;
+    background: var(--panel); border: 1px solid var(--field-border); border-radius: 10px; box-shadow: 0 4px 14px var(--shadow); }
+  #tab-actions.show { display: flex; }
+  #tab-actions button { height: 26px; padding: 0 10px; border-radius: 7px; display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 12.5px; }
+  #tab-actions button:hover, #tab-actions button:focus-visible { background: var(--tab-hover); outline: none; }
+  #tab-actions svg { width: 14px; height: 14px; color: var(--muted); }
+  #tab-actions .danger svg { color: inherit; }
 
   /* Araç çubuğu: 40px (toplam 76px = CHROME_HEIGHT) */
   #toolbar { height: 40px; display: flex; align-items: center; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--field-border); }
@@ -512,6 +531,15 @@
       <div class="m-sec" id="m-history"><button class="m-head">Geçmiş<span class="n"></span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button><div class="m-items"></div></div>
     </div>
   </div>
+  <div id="tab-actions" role="menu" aria-label="Sekme eylemleri">
+    <button data-tab-act="pin" role="menuitem"><svg viewBox="0 0 24 24"><path d="M12 17v5M9 3h6l-1 6 3 3v2H7v-2l3-3z"/></svg><span></span></button>
+    <button data-tab-act="mute" role="menuitem"><svg viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M22 9l-6 6M16 9l6 6"/></svg><span></span></button>
+    <button data-tab-act="reload" role="menuitem"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>Yenile</button>
+    <button data-tab-act="duplicate" role="menuitem"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>Çoğalt</button>
+    <button data-tab-act="others" role="menuitem"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>Diğerlerini kapat</button>
+    <button data-tab-act="close" class="danger" role="menuitem"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>Kapat</button>
+  </div>
+
   <div id="toast" role="status"></div>
 
   <svg style="display:none" aria-hidden="true">
@@ -560,6 +588,23 @@
   const wantsNewTab = (e) => e.button === 1 || e.ctrlKey || e.metaKey;
   const openUrl = (url, newTab) => send('open-url', { url, new_tab: !!newTab });
 
+  const SOUND_ON = '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>';
+  const SOUND_OFF = '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>';
+  let dragTab = null;
+  let actionTab = null;
+  function showTabActions(t, tabEl) {
+    actionTab = t.id;
+    const bar = $('tab-actions');
+    bar.querySelector('[data-tab-act=pin] span').textContent = t.pinned ? 'Sabitlemeyi kaldır' : 'Sabitle';
+    bar.querySelector('[data-tab-act=mute] span').textContent = t.muted ? 'Sesi aç' : 'Sessize al';
+    bar.querySelector('[data-tab-act=duplicate]').disabled = !shownUrl(t.url);
+    bar.classList.add('show');
+    const r = tabEl.getBoundingClientRect();
+    bar.style.left = Math.max(6, Math.min(r.left, window.innerWidth - bar.offsetWidth - 6)) + 'px';
+    bar.querySelector('button').focus();
+  }
+  function hideTabActions() { $('tab-actions').classList.remove('show'); actionTab = null; }
+
   function renderTabs() {
     const box = $('tabs');
     box.replaceChildren();
@@ -569,7 +614,10 @@
       tab.setAttribute('role', 'tab');
       tab.setAttribute('aria-selected', String(t.id === state.active));
       tab.tabIndex = 0;
-      tab.title = tabLabel(t) + (t.private ? ' (gizli)' : '') + (t.asleep ? ' (uyuyor)' : '')
+      if (t.pinned) tab.classList.add('pinned');
+      if (t.audible) tab.classList.add('audible');
+      if (t.muted) tab.classList.add('muted');
+      tab.title = tabLabel(t) + (t.pinned ? ' (sabit)' : '') + (t.private ? ' (gizli)' : '') + (t.asleep ? ' (uyuyor)' : '')
         + (shownUrl(t.url) ? '\n' + t.url : '');
 
       const mask = el('span', 'mask');
@@ -582,7 +630,35 @@
       close.innerHTML = X_ICON;
       close.addEventListener('click', (e) => { e.stopPropagation(); send('close-tab', { id: t.id }); });
 
-      tab.append(mask, siteIcon(t.private ? '' : t.icon), dot, title, close);
+      const sound = el('button', 'sound');
+      sound.innerHTML = t.muted ? SOUND_OFF : SOUND_ON;
+      sound.title = t.muted ? 'Sesi aç' : 'Sekmeyi sessize al';
+      sound.setAttribute('aria-label', sound.title);
+      sound.addEventListener('click', (e) => { e.stopPropagation(); send('toggle-mute', { id: t.id }); });
+      tab.append(mask, siteIcon(t.private ? '' : t.icon), dot, title, sound, close);
+      tab.addEventListener('contextmenu', (e) => { e.preventDefault(); showTabActions(t, tab); });
+      tab.draggable = true;
+      tab.addEventListener('dragstart', (e) => {
+        dragTab = t.id;
+        tab.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', String(t.id));
+      });
+      tab.addEventListener('dragend', () => { dragTab = null; tab.classList.remove('dragging'); });
+      tab.addEventListener('dragover', (e) => {
+        if (dragTab == null || dragTab === t.id) return;
+        e.preventDefault();
+        tab.classList.add('drop-before');
+      });
+      tab.addEventListener('dragleave', () => tab.classList.remove('drop-before'));
+      tab.addEventListener('drop', (e) => {
+        e.preventDefault();
+        tab.classList.remove('drop-before');
+        if (dragTab == null || dragTab === t.id) return;
+        const from = state.tabs.findIndex((x) => x.id === dragTab);
+        const to = state.tabs.findIndex((x) => x.id === t.id);
+        send('move-tab', { id: dragTab, to: from < to ? to - 1 : to });
+      });
       tab.addEventListener('mousedown', (e) => {
         if (e.button === 1) { e.preventDefault(); send('close-tab', { id: t.id }); }
       });
@@ -1087,6 +1163,18 @@
   $('ad-update').addEventListener('click', () => send('update-ad-list'));
   $('settings-button').addEventListener('click', () => togglePanel('settings'));
   $('menu-button').addEventListener('click', () => togglePanel('menu'));
+  for (const b of document.querySelectorAll('[data-tab-act]')) {
+    b.addEventListener('click', () => {
+      const id = actionTab;
+      hideTabActions();
+      if (id == null) return;
+      const cmd = { pin: 'toggle-pin', mute: 'toggle-mute', reload: 'reload-tab', duplicate: 'duplicate-tab',
+        others: 'close-other-tabs', close: 'close-tab' }[b.dataset.tabAct];
+      send(cmd, { id });
+    });
+  }
+  document.addEventListener('mousedown', (e) => { if (!$('tab-actions').contains(e.target)) hideTabActions(); }, true);
+  window.addEventListener('blur', hideTabActions);
   for (const b of document.querySelectorAll('.m-act')) {
     b.addEventListener('click', () => {
       const act = b.dataset.act;
@@ -1196,6 +1284,8 @@
     else if (mod && key === (isMac ? 'y' : 'h')) togglePanel('history');
     else if ((mod && key === 'l') || key === 'F6') window.hafif.focusAddress();
     else if ((mod && key === 'r') || key === 'F5') send('reload');
+    else if (key === 'Escape' && actionTab != null) hideTabActions();
+    else if (mod && !e.shiftKey && !e.altKey && /^[1-9]$/.test(key)) send('select-tab', { index: Number(key) - 1 });
     else if (key === 'Escape' && state.panel) closePanel();
     else handled = false;
     if (handled) e.preventDefault();

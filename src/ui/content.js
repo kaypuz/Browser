@@ -26,6 +26,7 @@
       else if (key === 'd') action = 'bookmark';
       else if (key === (IS_MAC ? 'y' : 'h')) action = 'history';
       else if (key === 'r' && HANDLE_RELOAD) action = 'reload';
+      else if (/^[1-9]$/.test(key)) action = 'tab-' + key;
     } else if (e.altKey && !mod) {
       if (key === 'ArrowLeft') action = 'back';
       else if (key === 'ArrowRight') action = 'forward';
@@ -56,6 +57,28 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', sendIcon);
   else sendIcon();
   window.addEventListener('load', sendIcon);
+
+  // Ses: çalan sekme gösterilir, sessize alınan sekmede ses ve videolar susar.
+  let muted = false;
+  let audible = false;
+  const media = () => document.querySelectorAll('audio, video');
+  const checkAudio = () => {
+    const now = [...media()].some((m) => !m.paused && !m.ended && m.readyState > 2 && (muted || (!m.muted && m.volume > 0)));
+    if (now !== audible) { audible = now; send(now ? 'audio-on' : 'audio-off'); }
+  };
+  let audioTimer = 0;
+  const audioChanged = (e) => {
+    if (muted && e && e.target && e.target.muted === false && (e.target instanceof HTMLMediaElement)) e.target.muted = true;
+    clearTimeout(audioTimer);
+    audioTimer = setTimeout(checkAudio, 250);
+  };
+  for (const type of ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied']) {
+    document.addEventListener(type, audioChanged, true);
+  }
+  Object.defineProperty(window, '__hafifSes', {
+    value: (on) => { muted = !!on; for (const m of media()) m.muted = muted; audioChanged(); },
+    configurable: false,
+  });
 
   // Hafif menüsü açıkken sayfaya tıklamak menüyü kapatır.
   window.addEventListener('pointerdown', () => { if (window.__hafifMenu) send('page-click'); }, true);
