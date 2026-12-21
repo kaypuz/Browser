@@ -19,6 +19,8 @@ pub struct Tab {
     /// Gizli sekme: çerez, geçmiş ve oturum kaydı tutulmaz. Hiç uyutulmaz,
     /// çünkü uyutmak (webview'i kapatmak) içindeki girişleri ve verileri siler.
     pub private: bool,
+    /// Sitenin simgesinin adresi (favicon); bilinmiyorsa boş. Gizli sekmede hiç tutulmaz.
+    pub icon: String,
 }
 
 #[derive(Debug, Default)]
@@ -54,6 +56,7 @@ impl TabStrip {
             asleep,
             last_active: now,
             private,
+            icon: String::new(),
         });
         id
     }

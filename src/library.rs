@@ -18,6 +18,9 @@ const MAX_URL: usize = 4096;
 pub struct Bookmark {
     pub url: String,
     pub title: String,
+    /// Sitenin simgesinin adresi (favicon); bilinmiyorsa boş.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -39,6 +42,7 @@ impl Bookmarks {
         self.items.push(Bookmark {
             url: url.to_string(),
             title: clean_title(title),
+            icon: String::new(),
         });
         true
     }
@@ -59,6 +63,20 @@ impl Bookmarks {
         }
     }
 
+    /// Bu adresteki yer iminin simgesini günceller; değiştiyse `true`.
+    pub fn set_icon(&mut self, url: &str, icon: &str) -> bool {
+        let mut changed = false;
+        for b in self
+            .items
+            .iter_mut()
+            .filter(|b| b.url == url && b.icon != icon)
+        {
+            b.icon = icon.to_string();
+            changed = true;
+        }
+        changed
+    }
+
     /// Yer imini `to` sırasına taşır (çubukta sürükle-bırak).
     pub fn move_to(&mut self, url: &str, to: usize) -> bool {
         let Some(from) = self.items.iter().position(|b| b.url == url) else {
@@ -77,6 +95,8 @@ pub struct HistoryEntry {
     /// Son ziyaret, Unix saniyesi.
     pub visited: u64,
     pub visits: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
 }
 
 /// Kapatılan bir sekme; Hafif menüsünden ya da Ctrl+Shift+T ile geri açılır.
@@ -86,6 +106,8 @@ pub struct ClosedTab {
     pub title: String,
     /// Kapatıldığı an, Unix saniyesi.
     pub closed: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
 }
 
 /// En yeni ziyaret başta.
@@ -110,6 +132,7 @@ impl History {
                 title: String::new(),
                 visited: now,
                 visits: 0,
+                icon: String::new(),
             },
         };
         entry.visited = now;
@@ -135,6 +158,25 @@ impl History {
         }
     }
 
+    /// Bu adresin geçmişteki simgesini günceller; değiştiyse `true`.
+    pub fn set_icon(&mut self, url: &str, icon: &str) -> bool {
+        match self.entries.iter_mut().find(|e| e.url == url) {
+            Some(e) if e.icon != icon => {
+                e.icon = icon.to_string();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Daha önce kaydedilmiş simge (oturumdan geri gelen uyuyan sekmeler için).
+    pub fn icon_for(&self, url: &str) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|e| e.url == url && !e.icon.is_empty())
+            .map(|e| e.icon.as_str())
+    }
+
     pub fn remove(&mut self, url: &str) -> bool {
         let before = self.entries.len();
         self.entries.retain(|e| e.url != url);
@@ -147,7 +189,7 @@ impl History {
     }
 
     /// Kapatılan sekmeyi listenin başına ekler; aynı adres önceden varsa yer değiştirir.
-    pub fn record_closed(&mut self, url: &str, title: &str, now: u64) {
+    pub fn record_closed(&mut self, url: &str, title: &str, icon: &str, now: u64) {
         if url.len() > MAX_URL {
             return;
         }
@@ -158,6 +200,7 @@ impl History {
                 url: url.to_string(),
                 title: clean_title(title),
                 closed: now,
+                icon: icon.to_string(),
             },
         );
         self.closed.truncate(MAX_CLOSED);
@@ -199,13 +242,13 @@ mod tests {
     #[test]
     fn closed_tabs_newest_first_without_duplicates() {
         let mut h = History::default();
-        h.record_closed("https://a.com/", "A", 1);
-        h.record_closed("https://b.com/", "B", 2);
-        h.record_closed("https://a.com/", "A yeni", 3);
+        h.record_closed("https://a.com/", "A", "", 1);
+        h.record_closed("https://b.com/", "B", "", 2);
+        h.record_closed("https://a.com/", "A yeni", "", 3);
         assert_eq!(h.closed.len(), 2);
         assert_eq!(h.closed[0].title, "A yeni");
         for i in 0..40 {
-            h.record_closed(&format!("https://x{i}.com/"), "", 10 + i);
+            h.record_closed(&format!("https://x{i}.com/"), "", "", 10 + i);
         }
         assert_eq!(h.closed.len(), MAX_CLOSED);
         assert_eq!(h.take_closed(None).unwrap().url, "https://x39.com/");

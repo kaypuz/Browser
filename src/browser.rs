@@ -33,6 +33,8 @@ const CHROME_HEIGHT: f64 = 76.0;
 const BOOKMARKS_BAR_HEIGHT: f64 = 28.0;
 /// Hafif menüsünün genişliği; menü açıkken sayfa bu kadar sağa kayar. `ui/chrome.html` ile aynı olmalı.
 const MENU_WIDTH: f64 = 340.0;
+/// Sayfanın bildirebileceği en uzun simge adresi.
+const MAX_ICON_URL: usize = 2048;
 const TICK_EVERY: Duration = Duration::from_secs(30);
 /// Reklam listesi indirilemezse bu süre geçmeden yeniden denenmez.
 const AD_LIST_RETRY: Duration = Duration::from_secs(60 * 60);
@@ -187,6 +189,7 @@ struct TabView<'a> {
     loading: bool,
     asleep: bool,
     private: bool,
+    icon: &'a str,
 }
 
 #[derive(Serialize)]
@@ -546,8 +549,12 @@ impl Browser {
             .enumerate()
             .map(|(i, url)| {
                 let id = self.tabs.open(url, true, now);
-                if let (Some(title), Some(tab)) = (session.titles.get(i), self.tabs.get_mut(id)) {
-                    tab.title = title.clone();
+                let icon = self.history.icon_for(url).unwrap_or_default().to_string();
+                if let Some(tab) = self.tabs.get_mut(id) {
+                    tab.icon = icon;
+                    if let Some(title) = session.titles.get(i) {
+                        tab.title = title.clone();
+                    }
                 }
                 id
             })
@@ -677,6 +684,10 @@ impl Browser {
                     return;
                 }
                 if let Some(t) = self.tabs.get_mut(tab) {
+                    // Başka siteye geçince eski simge kalmasın; yenisini sayfa bildirir.
+                    if started && url_host(&t.url) != url_host(&url) {
+                        t.icon.clear();
+                    }
                     t.loading = started;
                     t.url = url;
                     self.session_dirty = true;
@@ -862,6 +873,11 @@ impl Browser {
             return;
         }
         let (url, title) = (tab.url.clone(), tab.title.clone());
+        let icon = if tab.private {
+            String::new()
+        } else {
+            tab.icon.clone()
+        };
         let text = if self.bookmarks.remove(&url) {
             "Yer imi kaldırıldı"
         } else {
@@ -871,6 +887,7 @@ impl Browser {
                 &title
             };
             self.bookmarks.add(&url, title);
+            self.bookmarks.set_icon(&url, &icon);
             "Yer imlerine eklendi"
         };
         self.save_bookmarks();
@@ -881,6 +898,29 @@ impl Browser {
         self.settings.show_bookmarks_bar = !self.settings.show_bookmarks_bar;
         self.save_settings();
         self.layout();
+        self.render();
+    }
+
+    /// Sayfa kendi simgesinin adresini bildirdi. Sadece http(s) adresi kabul edilir;
+    /// simgeyi arayüz bir resim olarak yükler. Gizli sekmenin simgesi hiç tutulmaz.
+    fn set_tab_icon(&mut self, tab: TabId, icon: &str) {
+        if icon.len() > MAX_ICON_URL || !is_http_url(icon) || icon.contains(char::is_whitespace) {
+            return;
+        }
+        let Some(t) = self.tabs.get_mut(tab) else {
+            return;
+        };
+        if t.private || t.icon == icon {
+            return;
+        }
+        t.icon = icon.to_string();
+        let url = t.url.clone();
+        if self.bookmarks.set_icon(&url, icon) {
+            self.save_bookmarks();
+        }
+        if self.settings.save_history {
+            self.history_dirty |= self.history.set_icon(&url, icon);
+        }
         self.render();
     }
 
@@ -901,6 +941,9 @@ impl Browser {
             return;
         }
         self.history.record(&tab.url, &tab.title, unix_now());
+        if !tab.icon.is_empty() {
+            self.history.set_icon(&tab.url, &tab.icon);
+        }
         self.history_dirty = true;
     }
 
@@ -969,6 +1012,10 @@ impl Browser {
     fn on_content(&mut self, tab: TabId, message: &str) {
         if message == "cosmetic" {
             self.send_site_cosmetics(tab);
+            return;
+        }
+        if let Some(icon) = message.strip_prefix("favicon:") {
+            self.set_tab_icon(tab, icon);
             return;
         }
         if let Some(json) = message.strip_prefix("cosmetic-names:") {
@@ -1143,7 +1190,8 @@ impl Browser {
             && self.settings.save_history
             && is_http_url(&tab.url)
         {
-            self.history.record_closed(&tab.url, &tab.title, unix_now());
+            self.history
+                .record_closed(&tab.url, &tab.title, &tab.icon, unix_now());
             self.history_dirty = true;
         }
         let next = self.tabs.close(id, Instant::now());
@@ -1378,6 +1426,7 @@ impl Browser {
                     loading: t.loading,
                     asleep: t.asleep,
                     private: t.private,
+                    icon: &t.icon,
                 })
                 .collect(),
             active: self.tabs.active(),
@@ -1441,6 +1490,12 @@ impl Browser {
         }
         self.session_dirty = false;
     }
+}
+
+/// Adresin sunucu kısmı (`https://a.com:8080/x` → `a.com:8080`).
+fn url_host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.split(['/', '?', '#']).next().unwrap_or("")
 }
 
 fn chrome_height(settings: &Settings) -> f64 {
@@ -1531,6 +1586,13 @@ mod tests {
             serde_json::from_str(r#"{"cmd":"navigate","input":"rust"}"#).unwrap();
         assert!(matches!(cmd, ChromeCommand::Navigate { input } if input == "rust"));
         assert!(serde_json::from_str::<ChromeCommand>(r#"{"cmd":"rm-rf"}"#).is_err());
+    }
+
+    #[test]
+    fn url_host_takes_server_part() {
+        assert_eq!(url_host("https://a.com:8080/x?y"), "a.com:8080");
+        assert_eq!(url_host("https://a.com"), "a.com");
+        assert_eq!(url_host("about:blank"), "about:blank");
     }
 
     #[test]

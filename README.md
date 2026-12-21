@@ -69,6 +69,8 @@ gizlenmez (istekleri yine engellenir).
 - Bir yer imine **sağ tıklayınca** ya da **"Tüm yer imleri"** düğmesine basınca yer imleri sayfası açılır:
   buradan adını değiştirebilir veya silebilirsin. Çubuğa sığmayanlar için "»" düğmesi çıkar.
 - Çubuğu **Ctrl+Shift+B** ile ya da Ayarlar'dan gizleyebilirsin.
+- Sitelerin simgeleri (favicon) yer imlerinde, sekmelerde, menüde ve geçmişte görünür. Simge
+  yüklenemezse dünya simgesi çıkar. Gizli sekmelerin simgesi hiçbir yere kaydedilmez.
 
 ## Hafif menüsü
 

@@ -39,11 +39,29 @@
     }
   }, true);
 
+  // Sitenin simgesi (favicon): yer imlerinde, sekmede ve menüde gösterilir.
+  let lastIcon = '';
+  const sendIcon = () => {
+    let href = '';
+    const links = [...document.querySelectorAll('link[rel~="icon" i], link[rel="shortcut icon" i]')];
+    const pick = links.find((l) => /\b(16|32)x\1\b/.test(l.getAttribute('sizes') || ''))
+      || links.find((l) => !/\.svg(\?|$)/i.test(l.href)) || links[0];
+    if (pick && /^https?:/.test(pick.href)) href = pick.href;
+    else if (/^https?:/.test(location.origin)) href = location.origin + '/favicon.ico';
+    if (href && href !== lastIcon && href.length <= 2048) {
+      lastIcon = href;
+      send('favicon:' + href);
+    }
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', sendIcon);
+  else sendIcon();
+  window.addEventListener('load', sendIcon);
+
   // Hafif menüsü açıkken sayfaya tıklamak menüyü kapatır.
   window.addEventListener('pointerdown', () => { if (window.__hafifMenu) send('page-click'); }, true);
 
   // Tek sayfalık uygulamalar (YouTube vb.) adresi sayfa yenilemeden değiştirir.
-  const changed = () => send('url-changed');
+  const changed = () => { send('url-changed'); setTimeout(sendIcon, 500); };
   for (const name of ['pushState', 'replaceState']) {
     const original = history[name];
     history[name] = function (...args) {

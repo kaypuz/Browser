@@ -95,6 +95,17 @@
   }
   .bm:hover, #bm-more:hover, #bm-all:hover { background: var(--tab-hover); }
   .bm svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
+  /* Site simgeleri (favicon); yüklenemezse dünya simgesi görünür. */
+  .fav { display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; color: var(--muted); }
+  .fav img { width: 16px; height: 16px; object-fit: contain; display: block; }
+  .fav svg { width: 14px; height: 14px; }
+  .bm .fav { width: 14px; height: 14px; }
+  .bm .fav img { width: 14px; height: 14px; }
+  .tab .fav { width: 16px; height: 16px; }
+  .tab.loading .fav, .tab.private .fav { display: none; }
+  .tab .state:not(.loading):not(.asleep) { display: none; }
+  .tab.asleep .fav { opacity: .55; }
+  .m-ic .fav, .m-ic .fav img { width: 18px; height: 18px; }
   .bm span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .bm.drop-before { box-shadow: inset 2px 0 0 var(--accent); }
   .bm:focus-visible, #bm-more:focus-visible, #bm-all:focus-visible, #star:focus-visible, #new-private:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -523,6 +534,22 @@
   const tabLabel = (t) => t.title || shownUrl(t.url) || (t.private ? 'Gizli sekme' : 'Yeni sekme');
   const svgUse = (id, cls = '') => `<svg viewBox="0 0 24 24" class="${cls}"><use href="#${id}"/></svg>`;
   const X_ICON = '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+  // Site simgesi: resim yüklenemezse (ya da adres yoksa) dünya simgesine döner.
+  // Simge resmi yönlendiren adres bilgisi gönderilmeden yüklenir.
+  function siteIcon(url) {
+    const span = document.createElement('span');
+    span.className = 'fav';
+    const globe = () => { span.innerHTML = svgUse('i-globe'); };
+    if (url && /^https?:\/\//.test(url)) {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.referrerPolicy = 'no-referrer';
+      img.onerror = globe;
+      img.src = url;
+      span.append(img);
+    } else globe();
+    return span;
+  }
   const el = (tag, cls, text) => {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -555,7 +582,7 @@
       close.innerHTML = X_ICON;
       close.addEventListener('click', (e) => { e.stopPropagation(); send('close-tab', { id: t.id }); });
 
-      tab.append(mask, dot, title, close);
+      tab.append(mask, siteIcon(t.private ? '' : t.icon), dot, title, close);
       tab.addEventListener('mousedown', (e) => {
         if (e.button === 1) { e.preventDefault(); send('close-tab', { id: t.id }); }
       });
@@ -616,8 +643,7 @@
     box.replaceChildren();
     state.bookmarks.forEach((b, index) => {
       const item = el('button', 'bm');
-      item.innerHTML = svgUse('i-globe');
-      item.append(el('span', '', b.title || b.url));
+      item.append(siteIcon(b.icon), el('span', '', b.title || b.url));
       item.title = (b.title ? b.title + '\n' : '') + b.url;
       item.draggable = true;
       item.addEventListener('click', (e) => openUrl(b.url, wantsNewTab(e)));
@@ -678,8 +704,7 @@
     }
     for (const b of state.bookmarks) {
       const row = el('div', 'item' + (b.url === focusBookmark ? ' focus' : ''));
-      const icon = el('span');
-      icon.innerHTML = svgUse('i-globe', 'icon-globe');
+      const icon = siteIcon(b.icon);
       const text = el('div', 'text');
       const name = el('input', 'name-input');
       name.type = 'text';
@@ -715,7 +740,6 @@
 
 
   // ---- Hafif menüsü ----
-  const GLOBE = '<svg viewBox="0 0 24 24"><use href="#i-globe"/></svg>';
   const MASK = '<svg viewBox="0 0 24 24"><use href="#i-mask"/></svg>';
   let lastHistory = { entries: [], total: 0, query: '' };
   const host = (url) => { try { return new URL(url).host || url; } catch (_) { return url; } };
@@ -735,7 +759,8 @@
     const row = el('div', 'm-item ' + cls);
     row.tabIndex = 0;
     if (tip) row.title = tip;
-    const ic = el('span', 'm-ic'); ic.innerHTML = icon;
+    const ic = el('span', 'm-ic');
+    if (typeof icon === 'string') ic.innerHTML = icon; else ic.append(icon);
     const txt = el('div', 'm-txt');
     txt.append(el('span', 'a', title), el('span', 'b', sub));
     row.append(ic, txt);
@@ -764,7 +789,7 @@
     const ws = words($('m-search').value);
     const tabs = state.tabs.filter((t) => matches(ws, tabLabel(t), t.url));
     fillSection('m-open', tabs.map((t) => menuItem({
-      icon: t.private ? MASK : GLOBE,
+      icon: t.private ? MASK : siteIcon(t.icon),
       title: tabLabel(t),
       sub: (t.private ? 'Gizli · ' : '') + (shownUrl(t.url) ? host(t.url) : 'Boş sayfa') + (t.asleep ? ' · uyuyor' : ''),
       cls: (t.private ? 'private' : '') + (t.id === state.active ? ' current' : ''),
@@ -776,7 +801,7 @@
 
     const closed = (state.closed || []).map((c, index) => ({ c, index })).filter(({ c }) => matches(ws, c.title, c.url));
     fillSection('m-closed', closed.slice(0, 10).map(({ c, index }) => menuItem({
-      icon: GLOBE,
+      icon: siteIcon(c.icon),
       title: c.title || c.url,
       sub: `${host(c.url)} · ${ago(c.closed)}`,
       tip: c.url,
@@ -789,7 +814,7 @@
     const more = el('button', 'm-more', 'Tüm geçmişi aç');
     more.addEventListener('click', () => openPanel('history'));
     fillSection('m-history', hist.map((h) => menuItem({
-      icon: GLOBE,
+      icon: siteIcon(h.icon),
       title: h.title || h.url,
       sub: `${host(h.url)} · ${ago(h.visited)}`,
       tip: h.url,
@@ -815,7 +840,7 @@
       x.innerHTML = X_ICON; x.title = 'Geçmişten sil'; x.setAttribute('aria-label', 'Geçmişten sil');
       x.addEventListener('click', (e) => { e.stopPropagation(); send('remove-history', { url: h.url }); });
       row.append(el('span', 'time', dayLabel(date) === 'Bugün'
-        ? date.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }) : ago(h.visited)), txt, x);
+        ? date.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }) : ago(h.visited)), siteIcon(h.icon), txt, x);
       row.addEventListener('click', (e) => openUrl(h.url, wantsNewTab(e)));
       row.addEventListener('keydown', (e) => { if (e.key === 'Enter') openUrl(h.url, e.ctrlKey || e.metaKey); });
       list.append(row);
@@ -863,7 +888,7 @@
       remove.title = 'Geçmişten sil';
       remove.setAttribute('aria-label', 'Geçmişten sil');
       remove.addEventListener('click', (e) => { e.stopPropagation(); send('remove-history', { url: h.url }); });
-      row.append(time, text, remove);
+      row.append(time, siteIcon(h.icon), text, remove);
       row.addEventListener('click', (e) => openUrl(h.url, wantsNewTab(e)));
       row.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); openUrl(h.url, true); } });
       row.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
