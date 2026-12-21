@@ -6,18 +6,53 @@ mod adfilter;
 mod blocker;
 mod browser;
 mod config;
+mod launch;
 mod library;
 mod platform;
 mod tabs;
 
 use browser::{Browser, UserEvent};
+use launch::Launch;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::{Icon, WindowBuilder};
 
 fn main() {
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let launch = Launch::from_args(std::env::args().skip(1));
+    // Hafif zaten açıksa istek ona gider; ikinci pencere açılmaz.
+    #[cfg(windows)]
+    if launch::hand_over_to_running(launch) {
+        return;
+    }
+
+    let mut builder = EventLoopBuilder::<UserEvent>::with_user_event();
+    #[cfg(windows)]
+    let proxy_slot = {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use tao::platform::windows::EventLoopBuilderExtWindows;
+        let slot: Rc<RefCell<Option<tao::event_loop::EventLoopProxy<UserEvent>>>> = Rc::default();
+        let hook_slot = slot.clone();
+        let mut last_sender = None;
+        builder.with_msg_hook(move |msg| {
+            let Some((launch, sender)) = launch::decode_message(msg) else {
+                return false;
+            };
+            // Aynı yayın birden çok penceremize gelebilir; bir kez işlenir.
+            if last_sender != Some(sender) {
+                last_sender = Some(sender);
+                if let Some(proxy) = hook_slot.borrow().as_ref() {
+                    let _ = proxy.send_event(UserEvent::Launch(launch));
+                }
+            }
+            true
+        });
+        slot
+    };
+    let event_loop = builder.build();
+    #[cfg(windows)]
+    proxy_slot.borrow_mut().replace(event_loop.create_proxy());
     let window = WindowBuilder::new()
         .with_title("Hafif")
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
@@ -41,6 +76,11 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if let Some(launch) = launch {
+        browser.on_launch(launch);
+    }
+    #[cfg(windows)]
+    launch::set_jump_list();
 
     event_loop.run(move |event, _, control_flow| {
         match event {

@@ -14,6 +14,7 @@ use crate::address;
 use crate::adfilter::{self, Compiled, ListInfo, ListStore};
 use crate::blocker::AdBlocker;
 use crate::config::{self, Paths, SEARCH_ENGINES, Session, Settings, Theme};
+use crate::launch::Launch;
 use crate::library::{self, Bookmark, Bookmarks, History};
 use crate::platform;
 use crate::tabs::{TabId, TabStrip};
@@ -67,6 +68,9 @@ const CONTENT_JS: &str = include_str!("ui/content.js");
 #[derive(Debug)]
 pub enum UserEvent {
     Chrome(String),
+    /// Görev çubuğu menüsünden ya da ikinci kez çalıştırılınca gelen istek (Windows).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Launch(Launch),
     Content {
         tab: TabId,
         message: String,
@@ -722,6 +726,7 @@ impl Browser {
             }
             UserEvent::AdListDownloaded(result) => self.on_ad_list_downloaded(result),
             UserEvent::AdRulesReady(ok) => self.on_ad_rules_ready(ok),
+            UserEvent::Launch(launch) => self.on_launch(launch),
         }
     }
 
@@ -897,6 +902,19 @@ impl Browser {
         }
         self.history.record(&tab.url, &tab.title, unix_now());
         self.history_dirty = true;
+    }
+
+    /// "Yeni sekme" ya da "Yeni gizli sekme" istendi: pencere öne gelir, sekme açılır.
+    pub fn on_launch(&mut self, launch: Launch) {
+        if self.panel.is_some() {
+            self.set_panel(None);
+        }
+        self.leave_fullscreen();
+        self.new_tab(None, true, launch == Launch::PrivateTab);
+        let window = &self.host.window;
+        window.set_minimized(false);
+        window.set_visible(true);
+        window.set_focus();
     }
 
     fn reopen_closed(&mut self, index: Option<usize>) {

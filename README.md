@@ -80,9 +80,15 @@ Sol üst köşedeki **Hafif logosuna** tıkla (ya da **Ctrl+Shift+A**). Sayfa sa
 - Son kapatılan 25 sekme hatırlanır (gizli sekmeler hariç); **Ctrl+Shift+T** en son kapatılanı geri açar.
 - Sayfaya ya da araç çubuğuna tıklayınca, veya Esc ile menü kapanır.
 
+## Görev çubuğu menüsü (Windows)
+
+Görev çubuğunda Hafif simgesine sağ tıklayınca **Yeni sekme** ve **Yeni gizli sekme** çıkar.
+Hafif zaten açıksa sekme açık pencerede açılır; ikinci bir pencere açılmaz. Hafif'i ikinci kez
+çalıştırmak da açık pencerede yeni sekme açar. Komut satırından: `hafif --yeni-sekme`, `hafif --gizli`.
+
 ## Geçmiş
 
-- Araç çubuğundaki **saat** düğmesi ya da **Ctrl+H** (macOS'ta Cmd+Y) geçmiş sayfasını açar.
+- **Ctrl+H** (macOS'ta Cmd+Y), Hafif menüsündeki **"Tüm geçmişi aç"** ya da Ayarlar'daki Geçmiş bölümü geçmiş sayfasını açar.
 - Gün gün listelenir; başlıkta ya da adreste geçen kelimeyle arayabilirsin.
 - Tek tek silebilir ya da **"Tüm geçmişi sil"** ile hepsini silebilirsin (yanlışlıkla silinmesin
   diye ikinci kez onay ister).
