@@ -3,6 +3,7 @@
 //! Dosya bozuksa ya da yoksa varsayılanlar kullanılır; tarayıcı hiçbir zaman
 //! bir ayar dosyası yüzünden açılmamazlık etmez.
 
+use crate::security::SitePermissions;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
@@ -45,6 +46,12 @@ pub struct Settings {
     pub show_bookmarks_bar: bool,
     /// Ziyaret edilen sayfaları geçmişe yaz. Gizli sekmeler hiçbir zaman yazılmaz.
     pub save_history: bool,
+    /// `http://` ile açılan siteleri `https://` ile aç.
+    pub https_only: bool,
+    /// Hafif kapanınca (bir sonraki açılışta kesin olarak) çerezleri ve site verilerini sil.
+    pub clear_on_exit: bool,
+    /// Kamera, mikrofon, konum… isteklerine verilecek cevap.
+    pub permissions: SitePermissions,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +77,9 @@ impl Default for Settings {
             force_dark_pages: false,
             show_bookmarks_bar: true,
             save_history: true,
+            https_only: false,
+            clear_on_exit: false,
+            permissions: SitePermissions::default(),
         }
     }
 }

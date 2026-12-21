@@ -18,11 +18,13 @@ use crate::downloads::{self, Downloads};
 use crate::launch::Launch;
 use crate::library::{self, Bookmark, Bookmarks, History};
 use crate::platform;
+use crate::security::{self, SitePermissions};
 use crate::tabs::{TabId, TabStrip};
 use crate::zoom::{self, Zoom};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 use tao::event_loop::EventLoopProxy;
 use tao::window::Window;
@@ -226,6 +228,8 @@ enum ChromeCommand {
         id: u64,
     },
     ClearDownloads,
+    /// Çerezleri ve site verilerini hemen siler.
+    ClearSiteData,
     /// Kapatılan sekmeyi geri açar. `index` yoksa en son kapatılanı.
     ReopenClosed {
         #[serde(default)]
@@ -401,6 +405,13 @@ pub struct Browser {
     /// Gizli sekmelerde değiştirilen yakınlaştırma; diske yazılmaz.
     zoom_private: HashMap<String, f64>,
     downloads: Downloads,
+    /// Site izinleri; her sekmenin izin işleyicisi buradan okur.
+    permissions: Arc<RwLock<SitePermissions>>,
+    /// "Her zaman HTTPS" açıkken http ile açılmasına izin verilen siteler (bu oturum için).
+    http_allowed: HashSet<String>,
+    /// Sekmede en son https'ye çevrilen site ve zamanı (https'ten http'ye geri dönen
+    /// sitelerde sonsuz döngüye girmemek için).
+    https_tried: HashMap<TabId, (String, Instant)>,
 }
 
 /// Sayfanın bildirdiği sınıf ve kimlik adları (kozmetik genel kurallar için).
@@ -418,6 +429,15 @@ impl Browser {
         let settings: Settings = config::load::<Settings>(&paths.settings).sanitized();
         let host = Host::new(window);
         platform::set_window_theme(&host.window, settings.theme);
+        // "Kapatınca sil": önceki oturumun çerezleri ve site verileri, hiçbir sayfa
+        // açılmadan silinir. macOS'ta veriler sistemin deposunda durur; aşağıda temizlenir.
+        if settings.clear_on_exit
+            && cfg!(not(target_os = "macos"))
+            && paths.web_data.exists()
+            && let Err(err) = std::fs::remove_dir_all(&paths.web_data)
+        {
+            eprintln!("hafif: site verileri silinemedi: {err}");
+        }
         let mut context = WebContext::new(Some(paths.web_data.clone()));
 
         let chrome = {
@@ -442,6 +462,10 @@ impl Browser {
             let builder = with_download_handlers(builder, &proxy_downloads, false);
             let chrome = host.build(platform::configure_builder(builder, &settings))?;
             platform::tune_webview(&chrome, &settings);
+            #[cfg(target_os = "macos")]
+            if settings.clear_on_exit {
+                let _ = chrome.clear_all_browsing_data();
+            }
             chrome
         };
 
@@ -452,6 +476,7 @@ impl Browser {
         let zoom: Zoom = config::load(&paths.zoom);
         let downloads = config::load::<Downloads>(&paths.downloads).after_load();
 
+        let settings_permissions = settings.permissions.clone();
         let mut browser = Self {
             host,
             context,
@@ -483,6 +508,9 @@ impl Browser {
             zoom,
             zoom_private: HashMap::new(),
             downloads,
+            permissions: Arc::new(RwLock::new(settings_permissions)),
+            http_allowed: HashSet::new(),
+            https_tried: HashMap::new(),
         };
         browser.load_ad_list();
         browser.restore_or_start();
@@ -774,6 +802,10 @@ impl Browser {
     }
 
     pub fn shutdown(&mut self) {
+        if self.settings.clear_on_exit {
+            // Asıl silme bir sonraki açılışta yapılır; bu, açık kalan verileri de boşaltır.
+            let _ = self.chrome.clear_all_browsing_data();
+        }
         self.save_session();
         if self.history_dirty {
             self.save_history();
@@ -798,6 +830,9 @@ impl Browser {
                 if interim_blank {
                     return;
                 }
+                if started && self.upgrade_to_https(tab, &url) {
+                    return;
+                }
                 if let Some(t) = self.tabs.get_mut(tab) {
                     // Başka siteye geçince eski simge kalmasın; yenisini sayfa bildirir.
                     if started && url_host(&t.url) != url_host(&url) {
@@ -812,6 +847,15 @@ impl Browser {
                 }
                 self.apply_zoom(tab);
                 if !started {
+                    // https sayfası açıldıysa çevirme işe yaradı; döngü korumasına gerek kalmadı.
+                    let secure = self.tabs.get(tab).is_some_and(|t| {
+                        t.url
+                            .get(..8)
+                            .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
+                    });
+                    if secure {
+                        self.https_tried.remove(&tab);
+                    }
                     self.record_visit(tab);
                     // Sessize alınmış sekmede yeni sayfa da sessiz açılsın.
                     if self.tabs.get(tab).is_some_and(|t| t.muted)
@@ -917,6 +961,11 @@ impl Browser {
                 }
                 if previous.block_ads != self.settings.block_ads {
                     self.set_ad_block(self.settings.block_ads);
+                }
+                if previous.permissions != self.settings.permissions
+                    && let Ok(mut rules) = self.permissions.write()
+                {
+                    *rules = self.settings.permissions.clone();
                 }
                 if previous.theme != self.settings.theme
                     || previous.force_dark_pages != self.settings.force_dark_pages
@@ -1024,6 +1073,13 @@ impl Browser {
                 if self.downloads.remove(id) {
                     self.downloads_changed();
                 }
+            }
+            ChromeCommand::ClearSiteData => {
+                let text = match self.chrome.clear_all_browsing_data() {
+                    Ok(()) => "Çerezler ve site verileri silindi",
+                    Err(_) => "Site verileri silinemedi",
+                };
+                self.chrome_call("toast", text);
             }
             ChromeCommand::ClearDownloads => {
                 self.downloads.clear();
@@ -1463,6 +1519,7 @@ impl Browser {
         }
         self.views.remove(&id);
         self.cosmetic.remove(&id);
+        self.https_tried.remove(&id);
         let was_active = self.tabs.active() == Some(id);
         let was_private = self.tabs.get(id).is_some_and(|t| t.private);
         if let Some(tab) = self.tabs.get(id)
@@ -1585,6 +1642,12 @@ impl Browser {
         // Linux'ta indirme olayları webview'in değil veri deposunun (WebContext) olayıdır ve
         // ortak depoya ilk bağlanan işleyici hepsini alır: o yüzden normal sekmelerin
         // indirmelerini arayüz webview'i dinler. Gizli sekmenin kendi geçici deposu vardır.
+        let rules = Arc::clone(&self.permissions);
+        let builder = builder.with_permission_handler(move |kind| {
+            rules
+                .read()
+                .map_or(wry::PermissionResponse::Default, |r| r.response(kind))
+        });
         let builder = if cfg!(not(target_os = "linux")) || private {
             with_download_handlers(builder, &p5, private)
         } else {
@@ -1611,6 +1674,14 @@ impl Browser {
 
     fn navigate(&mut self, input: &str) {
         if let Some(url) = address::resolve(input, &self.settings.search_engine) {
+            // Adres çubuğuna açıkça "http://" yazılan site, "her zaman HTTPS" açıkken de http ile açılır.
+            if url
+                .get(..7)
+                .is_some_and(|s| s.eq_ignore_ascii_case("http://"))
+                && let Some(host) = security::http_host(&url)
+            {
+                self.http_allowed.insert(host);
+            }
             self.navigate_to(url);
         }
     }
@@ -1757,6 +1828,45 @@ impl Browser {
                 .chrome
                 .evaluate_script(&format!("window.hafif && window.hafif.render({json})"));
         }
+    }
+
+    /// "Her zaman HTTPS" açıksa http ile başlayan sayfayı https ile yeniden açar.
+    /// Çevirdiyse `true`. Site https'ten http'ye geri yönlendirirse o site bu oturumda
+    /// http ile açılır (yoksa sayfa sonsuza kadar gidip gelirdi).
+    fn upgrade_to_https(&mut self, tab: TabId, url: &str) -> bool {
+        if !self.settings.https_only {
+            return false;
+        }
+        let (Some(secure), Some(host)) = (security::https_upgrade(url), security::http_host(url))
+        else {
+            return false;
+        };
+        if self.http_allowed.contains(&host) {
+            return false;
+        }
+        let now = Instant::now();
+        if let Some((tried, at)) = self.https_tried.get(&tab)
+            && *tried == host
+            && now.duration_since(*at) < Duration::from_secs(15)
+        {
+            self.chrome_call(
+                "toast",
+                &format!("{host} güvenli bağlantı sunmuyor; http ile açıldı"),
+            );
+            self.http_allowed.insert(host);
+            return false;
+        }
+        let Some(view) = self.views.get(&tab) else {
+            return false;
+        };
+        self.https_tried.insert(tab, (host, now));
+        let _ = view.load_url(&secure);
+        if let Some(t) = self.tabs.get_mut(tab) {
+            t.url = secure;
+            t.loading = true;
+        }
+        self.render();
+        true
     }
 
     /// Adres çubuğuna yazılan metne uyan yer imleri ve geçmiş.

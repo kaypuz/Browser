@@ -10,6 +10,7 @@ mod downloads;
 mod launch;
 mod library;
 mod platform;
+mod security;
 mod tabs;
 mod zoom;
 

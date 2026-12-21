@@ -107,6 +107,20 @@ Sol üst köşedeki **Hafif logosuna** tıkla (ya da **Ctrl+Shift+A**). Sayfa sa
   "PDF olarak kaydet" / "Microsoft Print to PDF" / "Print to File" seç.
 - Hepsi Hafif menüsünden de açılır.
 
+## Gizlilik ve güvenlik
+
+- Adres çubuğunun solunda **kilit** (https: bağlantı şifreli) ya da kırmızı **uyarı** (http: şifresiz)
+  simgesi görünür; tıklayınca ne anlama geldiği yazar.
+- **Her zaman güvenli bağlantı (HTTPS)** (Ayarlar → Gizlilik ve güvenlik, varsayılan kapalı): `http://`
+  ile açılan siteler `https://` ile açılır. Yerel ağ adresleri (localhost, 192.168.x.x, .local…) çevrilmez.
+  Site https'ten tekrar http'ye yönlendirirse o oturumda http ile açılır. Bir siteyi yine de http ile
+  açmak için adres çubuğuna başında `http://` ile yaz.
+- **Kapatınca çerezleri ve site verilerini sil** (varsayılan kapalı): Hafif her açıldığında bütün sitelerden
+  çıkış yapılmış olur. Geçmiş, yer imleri ve indirilenler listesi silinmez. "Şimdi sil" düğmesi hemen siler.
+- **Site izinleri:** kamera, mikrofon, konum, bildirimler ve ekran paylaşımı için "Site sorsun",
+  "Her zaman izin ver" ya da "Her zaman engelle" (tüm siteler için). Windows'ta "Site sorsun" seçiliyken
+  izin penceresi çıkar; Linux'ta (WebKitGTK soru penceresi göstermediği için) istek reddedilir.
+
 ## Görev çubuğu menüsü (Windows)
 
 Görev çubuğunda Hafif simgesine sağ tıklayınca **Yeni sekme** ve **Yeni gizli sekme** çıkar.
@@ -238,6 +252,7 @@ src/
   library.rs     yer imleri ve geçmiş: ekleme, silme, arama, adres önerileri (test edilir)
   downloads.rs   indirilenler listesi; dosyayı açma / klasörde gösterme (test edilir)
   zoom.rs        site başına yakınlaştırma (test edilir)
+  security.rs    "her zaman HTTPS" kuralı ve site izinleri (test edilir)
   platform.rs    Windows / Linux'a özel kaynak ve tema ayarları
   ui/chrome.html sekme çubuğu, adres ve yer imleri çubuğu; ayarlar, yer imleri, geçmiş sayfaları
   ui/content.js  sayfalara eklenen kısayol, koyu mod ve reklam kutusu gizleme betiği
