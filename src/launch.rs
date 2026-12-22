@@ -1,15 +1,20 @@
 //! Komut satırından gelen istekler ve Windows görev çubuğu menüsü (atlama listesi).
 //!
 //! Görev çubuğunda Hafif'e sağ tıklayınca "Yeni sekme" ve "Yeni gizli sekme" çıkar.
-//! Bunlar `hafif.exe --yeni-sekme` / `--gizli` ile yeni bir süreç başlatır; Hafif zaten
+//! Bunlar `hafif.exe --yeni-sekme` / `--gizli` ile yeni bir süreç başlatır. Hafif varsayılan
+//! tarayıcıysa başka programlardaki bağlantılar da `hafif.exe <adres>` ile gelir. Hafif zaten
 //! açıksa yeni süreç isteği açık pencereye iletir ve hemen kapanır, böylece her şey
-//! tek pencerede, tek tarayıcı verisiyle kalır.
+//! tek pencerede, tek tarayıcı verisiyle kalır. (Windows: pencere mesajı; Linux: yerel soket.)
+
+use std::path::Path;
 
 /// Açılışta ya da ikinci kez çalıştırılınca istenen iş.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Launch {
     NewTab,
     PrivateTab,
+    /// Başka bir programdan gelen bağlantı ya da çift tıklanan HTML dosyası.
+    Open(String),
 }
 
 pub const ARG_NEW_TAB: &str = "--yeni-sekme";
@@ -21,28 +26,134 @@ impl Launch {
         for arg in args {
             match arg.as_str() {
                 ARG_PRIVATE => return Some(Self::PrivateTab),
-                ARG_NEW_TAB => found = Some(Self::NewTab),
-                _ => {}
+                ARG_NEW_TAB => found = found.or(Some(Self::NewTab)),
+                _ => {
+                    if let Some(url) = openable(&arg) {
+                        found = Some(Self::Open(url));
+                    }
+                }
             }
         }
         found
     }
+}
 
-    #[cfg_attr(not(windows), allow(dead_code))]
-    fn code(self) -> usize {
+/// Dışarıdan gelen metin açılabilecek bir adres ya da var olan bir dosya mı?
+/// Sadece http, https ve file: `javascript:` gibi adresler dışarıdan açtırılamaz.
+fn openable(arg: &str) -> Option<String> {
+    if let Some(url) = safe_url(arg) {
+        return Some(url);
+    }
+    if arg.starts_with('-') || arg.contains("://") {
+        return None;
+    }
+    let path = std::fs::canonicalize(arg).ok().filter(|p| p.is_file())?;
+    Some(file_url(&path.to_string_lossy()))
+}
+
+fn safe_url(text: &str) -> Option<String> {
+    let text = text.trim();
+    let lower = text.get(..8).unwrap_or(text).to_ascii_lowercase();
+    let known = ["http://", "https://", "file://"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme));
+    (known && text.len() <= MAX_URL && !text.contains(char::is_control)).then(|| text.to_string())
+}
+
+const MAX_URL: usize = 32 * 1024;
+
+/// "C:\\a b.html" → "file:///C:/a%20b.html"
+fn file_url(path: &str) -> String {
+    // Windows'un tam yolları "\\\\?\\" ile başlar.
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    let path = if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_string()
+    };
+    let mut out = String::from("file://");
+    if !path.starts_with('/') {
+        out.push('/');
+    }
+    for byte in path.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' | b':' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// İki süreç arasında tek satırlık istek.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+impl Launch {
+    fn encode(&self) -> String {
         match self {
-            Self::NewTab => 1,
-            Self::PrivateTab => 2,
+            Self::NewTab => ARG_NEW_TAB.into(),
+            Self::PrivateTab => ARG_PRIVATE.into(),
+            Self::Open(url) => url.clone(),
         }
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
-    fn from_code(code: usize) -> Option<Self> {
-        match code {
-            1 => Some(Self::NewTab),
-            2 => Some(Self::PrivateTab),
-            _ => None,
+    fn decode(text: &str) -> Option<Self> {
+        match text.trim() {
+            ARG_NEW_TAB => Some(Self::NewTab),
+            ARG_PRIVATE => Some(Self::PrivateTab),
+            other => safe_url(other).map(Self::Open),
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub use linux_impl::{hand_over_to_running, listen};
+
+#[cfg(target_os = "linux")]
+mod linux_impl {
+    use super::{Launch, MAX_URL, Path};
+    use std::io::{Read, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::time::Duration;
+
+    /// Hafif zaten açıksa isteği ona iletir ve `true` döner; bu süreç kapanmalıdır.
+    pub fn hand_over_to_running(socket: &Path, launch: Option<&Launch>) -> bool {
+        UnixStream::connect(socket).is_ok_and(|mut stream| {
+            stream
+                .write_all(launch.unwrap_or(&Launch::NewTab).encode().as_bytes())
+                .is_ok()
+        })
+    }
+
+    /// Sonradan başlatılan süreçlerin isteklerini dinler. Dinlenemezse sadece tek
+    /// pencere özelliği çalışmaz.
+    pub fn listen(socket: &Path, on_launch: impl Fn(Launch) + Send + 'static) {
+        if let Some(dir) = socket.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        // Buraya gelindiyse kimse dinlemiyor: dosya önceki açılıştan kalmıştır.
+        let _ = std::fs::remove_file(socket);
+        let listener = match UnixListener::bind(socket) {
+            Ok(listener) => listener,
+            Err(err) => {
+                eprintln!("hafif: tek pencere dinleyicisi açılamadı: {err}");
+                return;
+            }
+        };
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut text = String::new();
+                if stream
+                    .take(MAX_URL as u64 + 1)
+                    .read_to_string(&mut text)
+                    .is_ok()
+                    && let Some(launch) = Launch::decode(&text)
+                {
+                    on_launch(launch);
+                }
+            }
+        });
     }
 }
 
@@ -51,7 +162,7 @@ pub use windows_impl::{decode_message, hand_over_to_running, set_jump_list};
 
 #[cfg(windows)]
 mod windows_impl {
-    use super::{ARG_NEW_TAB, ARG_PRIVATE, Launch};
+    use super::{ARG_NEW_TAB, ARG_PRIVATE, Launch, Path};
     use std::sync::OnceLock;
     use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPARAM};
     use windows::Win32::Storage::EnhancedStorage::PKEY_Title;
@@ -79,14 +190,20 @@ mod windows_impl {
 
     /// Hafif zaten açıksa isteği ona iletir ve `true` döner; bu süreç kapanmalıdır.
     /// Açık değilse bu süreç "tek pencere" olur ve `false` döner.
-    pub fn hand_over_to_running(launch: Option<Launch>) -> bool {
+    ///
+    /// İsteğin kendisi `inbox` klasöründe bu sürecin numarasıyla bir dosyaya yazılır
+    /// (adres pencere mesajına sığmaz); mesaj sadece numarayı taşır.
+    pub fn hand_over_to_running(inbox: &Path, launch: Option<&Launch>) -> bool {
         let id = message_id();
         unsafe {
             let mutex = CreateMutexW(None, false, w!("Local\\Hafif-tek-pencere"));
             let already = GetLastError() == ERROR_ALREADY_EXISTS;
             match mutex {
                 // Tanıtıcı hiç kapatılmaz: süreç boyunca açık kalır, süreç bitince Windows bırakır.
-                Ok(_) if !already => return false,
+                Ok(_) if !already => {
+                    let _ = std::fs::remove_dir_all(inbox); // yarım kalmış eski istekler
+                    return false;
+                }
                 Ok(_) => {}
                 Err(_) => return false,
             }
@@ -95,20 +212,20 @@ mod windows_impl {
             }
             // Açık pencere öne gelebilsin (Windows başka sürecin öne çıkmasını engeller).
             let _ = AllowSetForegroundWindow(ASFW_ANY);
-            let code = launch.unwrap_or(Launch::NewTab).code();
-            PostMessageW(
-                Some(HWND_BROADCAST),
-                id,
-                WPARAM(code),
-                LPARAM(GetCurrentProcessId() as isize),
-            )
-            .is_ok()
+            let sender = GetCurrentProcessId();
+            let text = launch.unwrap_or(&Launch::NewTab).encode();
+            if let Err(err) = std::fs::create_dir_all(inbox)
+                .and_then(|()| std::fs::write(inbox.join(sender.to_string()), text))
+            {
+                eprintln!("hafif: istek iletilemedi: {err}");
+            }
+            PostMessageW(Some(HWND_BROADCAST), id, WPARAM(0), LPARAM(sender as isize)).is_ok()
         }
     }
 
-    /// Pencere mesajı bizim komutumuzsa: (istek, gönderen süreç). Aynı yayın birden çok
-    /// pencereye gelebildiği için gönderen süreç numarasıyla tekrarlar ayıklanır.
-    pub fn decode_message(msg: *const std::ffi::c_void) -> Option<(Launch, isize)> {
+    /// Pencere mesajı bizim komutumuzsa istek. Aynı yayın birden çok pencereye gelebilir;
+    /// istek dosyası ilkinde silindiği için bir kez işlenir (sonrakiler `Some(None)`).
+    pub fn decode_message(inbox: &Path, msg: *const std::ffi::c_void) -> Option<Option<Launch>> {
         if msg.is_null() {
             return None;
         }
@@ -117,7 +234,10 @@ mod windows_impl {
         if id == 0 || msg.message != id {
             return None;
         }
-        Launch::from_code(msg.wParam.0).map(|l| (l, msg.lParam.0))
+        let file = inbox.join((msg.lParam.0 as u32).to_string());
+        let text = std::fs::read_to_string(&file).ok();
+        let _ = std::fs::remove_file(&file);
+        Some(text.and_then(|t| Launch::decode(&t)))
     }
 
     /// Görev çubuğunda sağ tık menüsüne "Yeni sekme" ve "Yeni gizli sekme" ekler.
@@ -177,9 +297,81 @@ mod tests {
             Launch::from_args(args(&["hafif", ARG_NEW_TAB, ARG_PRIVATE])),
             Some(Launch::PrivateTab)
         );
-        for l in [Launch::NewTab, Launch::PrivateTab] {
-            assert_eq!(Launch::from_code(l.code()), Some(l));
+        assert_eq!(
+            Launch::from_args(args(&["hafif", "https://a.example/?q=1"])),
+            Some(Launch::Open("https://a.example/?q=1".into()))
+        );
+    }
+
+    #[test]
+    fn requests_survive_the_trip_between_processes() {
+        for l in [
+            Launch::NewTab,
+            Launch::PrivateTab,
+            Launch::Open("https://a.example/ç?b=1".into()),
+        ] {
+            assert_eq!(Launch::decode(&l.encode()), Some(l));
         }
-        assert_eq!(Launch::from_code(0), None);
+        assert_eq!(Launch::decode(""), None);
+    }
+
+    #[test]
+    fn outside_programs_cannot_open_dangerous_addresses() {
+        for bad in [
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "javascript://https://a",
+            "--baska",
+            "yok-boyle-dosya.html",
+            "https://a\nb",
+        ] {
+            assert_eq!(openable(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn files_become_file_addresses() {
+        assert_eq!(file_url("/a b/ç.html"), "file:///a%20b/%C3%A7.html");
+        #[cfg(windows)]
+        assert_eq!(file_url(r"\\?\C:\a b\x.html"), "file:///C:/a%20b/x.html");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn second_process_reaches_the_first() {
+        let dir = std::env::temp_dir().join(format!("hafif-soket-{}", std::process::id()));
+        let socket = dir.join("hafif.sock");
+        assert!(!hand_over_to_running(&socket, None));
+        let (tx, rx) = std::sync::mpsc::channel();
+        listen(&socket, move |l| tx.send(l).unwrap());
+        let wanted = Launch::Open("https://a.example/".into());
+        assert!(hand_over_to_running(&socket, Some(&wanted)));
+        let got = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert_eq!(got, wanted);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn window_message_is_handled_once() {
+        use ::windows::Win32::Foundation::LPARAM;
+        use ::windows::Win32::UI::WindowsAndMessaging::{MSG, RegisterWindowMessageW};
+        let dir = std::env::temp_dir().join(format!("hafif-istek-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("42"), "https://a.example/").unwrap();
+        let msg = MSG {
+            message: unsafe { RegisterWindowMessageW(::windows::core::w!("Hafif.Komut.v1")) },
+            lParam: LPARAM(42),
+            ..Default::default()
+        };
+        let other = MSG::default();
+        let ptr = (&raw const msg).cast();
+        assert_eq!(
+            decode_message(&dir, ptr),
+            Some(Some(Launch::Open("https://a.example/".into())))
+        );
+        assert_eq!(decode_message(&dir, ptr), Some(None));
+        assert_eq!(decode_message(&dir, (&raw const other).cast()), None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

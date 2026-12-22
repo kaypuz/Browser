@@ -6,10 +6,12 @@ mod adfilter;
 mod blocker;
 mod browser;
 mod config;
+mod default_browser;
 mod downloads;
 mod import;
 mod launch;
 mod library;
+mod memory;
 mod platform;
 mod security;
 mod tabs;
@@ -26,8 +28,10 @@ use tao::window::{Icon, WindowBuilder};
 fn main() {
     let launch = Launch::from_args(std::env::args().skip(1));
     // Hafif zaten açıksa istek ona gider; ikinci pencere açılmaz.
-    #[cfg(windows)]
-    if launch::hand_over_to_running(launch) {
+    #[cfg(any(windows, target_os = "linux"))]
+    let handover = config::Paths::detect().handover;
+    #[cfg(any(windows, target_os = "linux"))]
+    if launch::hand_over_to_running(&handover, launch.as_ref()) {
         return;
     }
 
@@ -39,17 +43,12 @@ fn main() {
         use tao::platform::windows::EventLoopBuilderExtWindows;
         let slot: Rc<RefCell<Option<tao::event_loop::EventLoopProxy<UserEvent>>>> = Rc::default();
         let hook_slot = slot.clone();
-        let mut last_sender = None;
         builder.with_msg_hook(move |msg| {
-            let Some((launch, sender)) = launch::decode_message(msg) else {
+            let Some(launch) = launch::decode_message(&handover, msg) else {
                 return false;
             };
-            // Aynı yayın birden çok penceremize gelebilir; bir kez işlenir.
-            if last_sender != Some(sender) {
-                last_sender = Some(sender);
-                if let Some(proxy) = hook_slot.borrow().as_ref() {
-                    let _ = proxy.send_event(UserEvent::Launch(launch));
-                }
+            if let (Some(launch), Some(proxy)) = (launch, hook_slot.borrow().as_ref()) {
+                let _ = proxy.send_event(UserEvent::Launch(launch));
             }
             true
         });
@@ -58,6 +57,16 @@ fn main() {
     let event_loop = builder.build();
     #[cfg(windows)]
     proxy_slot.borrow_mut().replace(event_loop.create_proxy());
+    #[cfg(target_os = "linux")]
+    {
+        // Ana döngü başka iş parçacığından gelen olayla uyanır.
+        let proxy = std::sync::Mutex::new(event_loop.create_proxy());
+        launch::listen(&handover, move |launch| {
+            if let Ok(proxy) = proxy.lock() {
+                let _ = proxy.send_event(UserEvent::Launch(launch));
+            }
+        });
+    }
     let window = WindowBuilder::new()
         .with_title("Hafif")
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
@@ -95,6 +104,7 @@ fn main() {
                     browser.layout()
                 }
                 // Sistem teması değişti ("Sistem" seçiliyken arayüz ve sitelere yansısın).
+                WindowEvent::Focused(true) => browser.on_focus(),
                 WindowEvent::ThemeChanged(_) => browser.refresh_theme(),
                 WindowEvent::CloseRequested => {
                     browser.shutdown();

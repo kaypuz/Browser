@@ -14,19 +14,21 @@ use crate::address;
 use crate::adfilter::{self, Compiled, ListInfo, ListStore};
 use crate::blocker::AdBlocker;
 use crate::config::{self, Paths, SEARCH_ENGINES, Session, Settings, Theme};
+use crate::default_browser::{self, Outcome};
 use crate::downloads::{self, Downloads};
 use crate::import;
 use crate::launch::Launch;
 use crate::library::{self, Bookmark, Bookmarks, History};
+use crate::memory;
 use crate::platform;
-use crate::security::{self, SitePermissions};
+use crate::security::{self, HttpsDecision, HttpsGuard, SitePermissions};
 use crate::tabs::{TabId, TabStrip};
 use crate::update::{self, UpdateState};
 use crate::zoom::{self, Zoom};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 use tao::event_loop::EventLoopProxy;
 use tao::window::Window;
@@ -49,6 +51,8 @@ const MAX_SUGGESTIONS: usize = 7;
 const MAX_FIND: usize = 500;
 /// Sayfanın bildirebileceği en uzun simge adresi.
 const MAX_ICON_URL: usize = 2048;
+/// RAM göstergesinin yenilenme aralığı.
+const MEMORY_EVERY: Duration = Duration::from_secs(5);
 const TICK_EVERY: Duration = Duration::from_secs(30);
 /// Reklam listesi indirilemezse bu süre geçmeden yeniden denenmez.
 const AD_LIST_RETRY: Duration = Duration::from_secs(60 * 60);
@@ -78,14 +82,43 @@ fn svg_data_url(svg: &str) -> String {
     }
     out
 }
+
+fn lock(guard: &Mutex<HttpsGuard>) -> MutexGuard<'_, HttpsGuard> {
+    guard
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Sekmenin gitmek istediği adrese izin verilsin mi? http ise durdurulur, https'si açılır.
+#[cfg(windows)]
+fn allow_navigation(
+    guard: &Mutex<HttpsGuard>,
+    proxy: &EventLoopProxy<UserEvent>,
+    tab: TabId,
+    url: &str,
+) -> bool {
+    let decision = lock(guard).decide(tab, url, Instant::now());
+    match decision {
+        HttpsDecision::Pass => true,
+        HttpsDecision::Upgrade(url) => {
+            let _ = proxy.send_event(UserEvent::OpenSecure { tab, url });
+            false
+        }
+        HttpsDecision::FellBack(host) => {
+            let _ = proxy.send_event(UserEvent::HttpsUnavailable(host));
+            true
+        }
+    }
+}
+
 const CONTENT_JS: &str = include_str!("ui/content.js");
 
 /// Webview'lerden ana döngüye gelen olaylar.
 #[derive(Debug)]
 pub enum UserEvent {
     Chrome(String),
-    /// Görev çubuğu menüsünden ya da ikinci kez çalıştırılınca gelen istek (Windows).
-    #[cfg_attr(not(windows), allow(dead_code))]
+    /// Görev çubuğu menüsünden, başka bir programdan ya da ikinci kez çalıştırılınca gelen istek.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Launch(Launch),
     Content {
         tab: TabId,
@@ -121,6 +154,19 @@ pub enum UserEvent {
     AdRulesReady(bool),
     /// Güncelleme denetimi bitti: son sürüm ya da hata.
     UpdateChecked(Result<String, String>),
+    /// "Her zaman HTTPS": http isteği gönderilmeden durduruldu, yerine bu adres açılacak.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    OpenSecure {
+        tab: TabId,
+        url: String,
+    },
+    /// Site https sunmuyor; http ile açıldı.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    HttpsUnavailable(String),
+    /// "Varsayılan yap" bitti.
+    DefaultBrowser(Result<Outcome, String>),
+    /// Toplam RAM ölçüldü (bayt).
+    MemoryMeasured(Option<u64>),
 }
 
 /// Arayüzden (chrome.html) gelen komutlar.
@@ -236,6 +282,10 @@ enum ChromeCommand {
     ClearDownloads,
     /// Çerezleri ve site verilerini hemen siler.
     ClearSiteData,
+    /// Kayıtlı bütün şifreleri siler.
+    ClearPasswords,
+    /// Hafif'i varsayılan tarayıcı yapar.
+    MakeDefault,
     CheckUpdate,
     DismissUpdate,
     OpenUpdate,
@@ -304,6 +354,10 @@ struct ChromeState<'a> {
     update: UpdateView<'a>,
     /// Yer imi aktarılabilecek tarayıcılar (Ayarlar açılınca bulunur).
     import_sources: Vec<&'a str>,
+    /// Varsayılan tarayıcı Hafif mi; bu sistemde yapılamıyorsa `None`.
+    default_browser: Option<bool>,
+    can_save_passwords: bool,
+    can_show_memory: bool,
 }
 
 #[derive(Serialize)]
@@ -437,16 +491,19 @@ pub struct Browser {
     downloads: Downloads,
     /// Site izinleri; her sekmenin izin işleyicisi buradan okur.
     permissions: Arc<RwLock<SitePermissions>>,
-    /// "Her zaman HTTPS" açıkken http ile açılmasına izin verilen siteler (bu oturum için).
-    http_allowed: HashSet<String>,
-    /// Sekmede en son https'ye çevrilen site ve zamanı (https'ten http'ye geri dönen
-    /// sitelerde sonsuz döngüye girmemek için).
-    https_tried: HashMap<TabId, (String, Instant)>,
+    /// "Her zaman HTTPS" kararları; Windows'ta sekmelerin gezinti işleyicisi de buraya sorar.
+    https: Arc<Mutex<HttpsGuard>>,
     update: UpdateState,
     update_checking: bool,
     /// Kullanıcı "şimdi denetle" dediyse sonuç bildirilir.
     update_manual: bool,
     import_sources: Vec<import::Source>,
+    is_default_browser: bool,
+    next_memory: Instant,
+    /// Ölçüm başka iş parçacığında sürüyor.
+    measuring: bool,
+    /// Göstergede yazan son metin.
+    memory: String,
 }
 
 /// Sayfanın bildirdiği sınıf ve kimlik adları (kozmetik genel kurallar için).
@@ -468,8 +525,7 @@ impl Browser {
         // açılmadan silinir. macOS'ta veriler sistemin deposunda durur; aşağıda temizlenir.
         if settings.clear_on_exit
             && cfg!(not(target_os = "macos"))
-            && paths.web_data.exists()
-            && let Err(err) = std::fs::remove_dir_all(&paths.web_data)
+            && let Err(err) = security::wipe_site_data(&paths.web_data)
         {
             eprintln!("hafif: site verileri silinemedi: {err}");
         }
@@ -497,6 +553,7 @@ impl Browser {
             let builder = with_download_handlers(builder, &proxy_downloads, false);
             let chrome = host.build(platform::configure_builder(builder, &settings))?;
             platform::tune_webview(&chrome, &settings);
+            platform::set_password_saving(&chrome, settings.save_passwords);
             #[cfg(target_os = "macos")]
             if settings.clear_on_exit {
                 let _ = chrome.clear_all_browsing_data();
@@ -513,6 +570,7 @@ impl Browser {
         let downloads = config::load::<Downloads>(&paths.downloads).after_load();
 
         let settings_permissions = settings.permissions.clone();
+        let https = HttpsGuard::new(settings.https_only);
         let mut browser = Self {
             host,
             context,
@@ -545,16 +603,20 @@ impl Browser {
             zoom_private: HashMap::new(),
             downloads,
             permissions: Arc::new(RwLock::new(settings_permissions)),
-            http_allowed: HashSet::new(),
-            https_tried: HashMap::new(),
+            https: Arc::new(Mutex::new(https)),
             update,
             update_checking: false,
             update_manual: false,
             import_sources: Vec::new(),
+            is_default_browser: false,
+            next_memory: Instant::now() + Duration::from_secs(1),
+            measuring: false,
+            memory: String::new(),
         };
         browser.load_ad_list();
         browser.restore_or_start();
         browser.check_update(false);
+        default_browser::refresh();
         Ok(browser)
     }
 
@@ -740,12 +802,59 @@ impl Browser {
     }
 
     pub fn next_tick(&self) -> Instant {
-        self.next_tick
+        if self.shows_memory() {
+            self.next_tick.min(self.next_memory)
+        } else {
+            self.next_tick
+        }
     }
 
-    /// Periyodik iş: boştaki sekmeleri uyut, oturumu kaydet.
+    fn shows_memory(&self) -> bool {
+        memory::SUPPORTED && self.settings.show_memory
+    }
+
+    /// Belleği arka planda ölçer; pencere küçültülmüşken boşuna çalışmaz.
+    fn measure_memory(&mut self, now: Instant) {
+        if !self.shows_memory() || now < self.next_memory {
+            return;
+        }
+        self.next_memory = now + MEMORY_EVERY;
+        if self.measuring || self.host.window.is_minimized() {
+            return;
+        }
+        self.measuring = true;
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let _ = proxy.send_event(UserEvent::MemoryMeasured(memory::measure()));
+        });
+    }
+
+    fn on_memory_measured(&mut self, bytes: Option<u64>) {
+        self.measuring = false;
+        let text = bytes.map(memory::label).unwrap_or_default();
+        if text != self.memory {
+            self.chrome_call("memory", &text);
+            self.memory = text;
+        }
+    }
+
+    /// Pencere öne geldi: kullanıcı Windows ayarlarından dönmüş olabilir.
+    pub fn on_focus(&mut self) {
+        if self.panel == Some(Panel::Settings) {
+            let now = default_browser::is_default();
+            if now != self.is_default_browser {
+                self.is_default_browser = now;
+                self.render();
+            }
+        }
+    }
+
     pub fn tick(&mut self) {
         let now = Instant::now();
+        self.measure_memory(now);
+        if now < self.next_tick {
+            return;
+        }
         self.next_tick = now + TICK_EVERY;
         if self.settings.sleep_after_minutes > 0 {
             let idle = Duration::from_secs(u64::from(self.settings.sleep_after_minutes) * 60);
@@ -855,7 +964,7 @@ impl Browser {
     pub fn shutdown(&mut self) {
         if self.settings.clear_on_exit {
             // Asıl silme bir sonraki açılışta yapılır; bu, açık kalan verileri de boşaltır.
-            let _ = self.chrome.clear_all_browsing_data();
+            let _ = platform::clear_site_data(&self.chrome);
         }
         self.save_session();
         if self.history_dirty {
@@ -906,7 +1015,7 @@ impl Browser {
                             .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
                     });
                     if secure {
-                        self.https_tried.remove(&tab);
+                        self.guard().settled(tab);
                     }
                     self.record_visit(tab);
                     // Sessize alınmış sekmede yeni sayfa da sessiz açılsın.
@@ -975,12 +1084,33 @@ impl Browser {
             UserEvent::AdRulesReady(ok) => self.on_ad_rules_ready(ok),
             UserEvent::Launch(launch) => self.on_launch(launch),
             UserEvent::UpdateChecked(result) => self.on_update_checked(result),
+            UserEvent::OpenSecure { tab, url } => self.open_secure(tab, url),
+            UserEvent::HttpsUnavailable(host) => self.toast_https_unavailable(&host),
+            UserEvent::DefaultBrowser(result) => {
+                let text = match result {
+                    Ok(Outcome::Done) => "Hafif artık varsayılan tarayıcın".to_string(),
+                    Ok(Outcome::ConfirmInSystemSettings) => {
+                        "Açılan Windows ayarlarında Hafif için \"Varsayılan yap\"a tıkla"
+                            .to_string()
+                    }
+                    Err(err) => format!("Varsayılan yapılamadı: {err}"),
+                };
+                self.chrome_call("toast", &text);
+                self.is_default_browser = default_browser::is_default();
+                self.render();
+            }
+            UserEvent::MemoryMeasured(bytes) => self.on_memory_measured(bytes),
         }
     }
 
     fn on_chrome(&mut self, command: ChromeCommand) {
         match command {
-            ChromeCommand::Ready => self.render(),
+            ChromeCommand::Ready => {
+                self.render();
+                if !self.memory.is_empty() {
+                    self.chrome_call("memory", &self.memory);
+                }
+            }
             ChromeCommand::Navigate { input } => {
                 self.set_suggesting(false);
                 self.navigate(&input);
@@ -1018,6 +1148,19 @@ impl Browser {
                 if previous.check_updates != self.settings.check_updates {
                     self.layout();
                     self.check_update(false);
+                }
+                self.guard().enabled = self.settings.https_only;
+                if previous.save_passwords != self.settings.save_passwords {
+                    let on = self.settings.save_passwords;
+                    platform::set_password_saving(&self.chrome, on);
+                    for tab in self.tabs.iter().filter(|t| !t.private) {
+                        if let Some(view) = self.views.get(&tab.id) {
+                            platform::set_password_saving(view, on);
+                        }
+                    }
+                }
+                if !previous.show_memory && self.settings.show_memory {
+                    self.next_memory = Instant::now();
                 }
                 if previous.permissions != self.settings.permissions
                     && let Ok(mut rules) = self.permissions.write()
@@ -1132,11 +1275,26 @@ impl Browser {
                 }
             }
             ChromeCommand::ClearSiteData => {
-                let text = match self.chrome.clear_all_browsing_data() {
+                let text = match platform::clear_site_data(&self.chrome) {
                     Ok(()) => "Çerezler ve site verileri silindi",
                     Err(_) => "Site verileri silinemedi",
                 };
                 self.chrome_call("toast", text);
+            }
+            ChromeCommand::ClearPasswords => {
+                let text = match platform::clear_passwords(&self.chrome) {
+                    Ok(()) => "Kayıtlı şifreler silindi",
+                    Err(_) => "Şifreler silinemedi",
+                };
+                self.chrome_call("toast", text);
+            }
+            ChromeCommand::MakeDefault => {
+                // Linux'ta `xdg-settings` saniyelerce sürebilir; arayüz beklemesin.
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let result = default_browser::make_default();
+                    let _ = proxy.send_event(UserEvent::DefaultBrowser(result));
+                });
             }
             ChromeCommand::CheckUpdate => self.check_update(true),
             ChromeCommand::DismissUpdate => {
@@ -1298,7 +1456,26 @@ impl Browser {
             self.set_panel(None);
         }
         self.leave_fullscreen();
-        self.new_tab(None, true, launch == Launch::PrivateTab);
+        match launch {
+            Launch::NewTab => self.new_tab(None, true, false),
+            Launch::PrivateTab => self.new_tab(None, true, true),
+            Launch::Open(url) => {
+                // Adres çubuğu odakta kalırsa yeni adres yazılmaz.
+                let _ = self
+                    .chrome
+                    .evaluate_script("document.activeElement && document.activeElement.blur()");
+                // Hafif bu bağlantı için açıldıysa yanında boş bir sekme kalmasın.
+                let blank = self
+                    .tabs
+                    .active_tab()
+                    .is_some_and(|t| !t.private && (t.url.is_empty() || t.url == BLANK));
+                if blank {
+                    self.navigate_to(url);
+                } else {
+                    self.new_tab(Some(&url), false, false);
+                }
+            }
+        }
         let window = &self.host.window;
         window.set_minimized(false);
         window.set_visible(true);
@@ -1604,7 +1781,7 @@ impl Browser {
         }
         self.views.remove(&id);
         self.cosmetic.remove(&id);
-        self.https_tried.remove(&id);
+        self.guard().settled(id);
         let was_active = self.tabs.active() == Some(id);
         let was_private = self.tabs.get(id).is_some_and(|t| t.private);
         if let Some(tab) = self.tabs.get(id)
@@ -1659,8 +1836,14 @@ impl Browser {
         let url = if tab.url.is_empty() {
             BLANK.to_string()
         } else {
-            tab.url.clone()
+            // Uyanan, yeni açılan ya da geri yüklenen sekme de baştan https ile başlar.
+            self.guard().secure(&tab.url).unwrap_or(tab.url.clone())
         };
+        if url != BLANK
+            && let Some(tab) = self.tabs.get_mut(id)
+        {
+            tab.url = url.clone();
+        }
         let bounds = self.content_rect();
         let handle_reload = cfg!(not(windows)); // WebView2 F5/Ctrl+R'yi kendisi yapar.
         let script = CONTENT_JS
@@ -1724,6 +1907,15 @@ impl Browser {
                 send(&p4, UserEvent::OpenInNewTab { from: id, url });
                 NewWindowResponse::Deny
             });
+        // "Her zaman HTTPS": WebView2 bu işleyiciyi sadece sayfanın kendisi için, istek
+        // gönderilmeden önce çağırır; http isteği hiç çıkmaz. WebKit gömülü çerçeveler için
+        // de çağırdığından orada sayfa açılırken çevrilir (`upgrade_to_https`).
+        #[cfg(windows)]
+        let builder = {
+            let proxy = self.proxy.clone();
+            let guard = Arc::clone(&self.https);
+            builder.with_navigation_handler(move |url| allow_navigation(&guard, &proxy, id, &url))
+        };
         // Linux'ta indirme olayları webview'in değil veri deposunun (WebContext) olayıdır ve
         // ortak depoya ilk bağlanan işleyici hepsini alır: o yüzden normal sekmelerin
         // indirmelerini arayüz webview'i dinler. Gizli sekmenin kendi geçici deposu vardır.
@@ -1744,6 +1936,9 @@ impl Browser {
             Ok(view) => {
                 platform::tune_webview(&view, &self.startup_settings);
                 platform::set_view_theme(&view, self.settings.theme);
+                if !private {
+                    platform::set_password_saving(&view, self.settings.save_passwords);
+                }
                 self.blocker.attach(&view);
                 if url != BLANK {
                     let _ = view.load_url(&url);
@@ -1765,13 +1960,14 @@ impl Browser {
                 .is_some_and(|s| s.eq_ignore_ascii_case("http://"))
                 && let Some(host) = security::http_host(&url)
             {
-                self.http_allowed.insert(host);
+                self.guard().allow(host);
             }
             self.navigate_to(url);
         }
     }
 
     fn navigate_to(&mut self, url: String) {
+        let url = self.guard().secure(&url).unwrap_or(url);
         let Some(id) = self.tabs.active() else { return };
         if let Some(tab) = self.tabs.get_mut(id) {
             tab.url = url.clone();
@@ -1819,6 +2015,7 @@ impl Browser {
         }
         if panel == Some(Panel::Settings) {
             self.import_sources = import::find_sources();
+            self.is_default_browser = default_browser::is_default();
         }
         if matches!(panel, Some(Panel::History | Panel::Settings | Panel::Menu)) {
             self.history_query.clear();
@@ -1927,6 +2124,9 @@ impl Browser {
                 .iter()
                 .map(|s| s.name.as_str())
                 .collect(),
+            default_browser: default_browser::SUPPORTED.then_some(self.is_default_browser),
+            can_save_passwords: platform::CAN_SAVE_PASSWORDS,
+            can_show_memory: memory::SUPPORTED,
         };
         if let Ok(json) = serde_json::to_string(&state) {
             let _ = self
@@ -1939,39 +2139,41 @@ impl Browser {
     /// Çevirdiyse `true`. Site https'ten http'ye geri yönlendirirse o site bu oturumda
     /// http ile açılır (yoksa sayfa sonsuza kadar gidip gelirdi).
     fn upgrade_to_https(&mut self, tab: TabId, url: &str) -> bool {
-        if !self.settings.https_only {
-            return false;
+        let decision = self.guard().decide(tab, url, Instant::now());
+        match decision {
+            HttpsDecision::Pass => false,
+            HttpsDecision::Upgrade(secure) => {
+                self.open_secure(tab, secure);
+                true
+            }
+            HttpsDecision::FellBack(host) => {
+                self.toast_https_unavailable(&host);
+                false
+            }
         }
-        let (Some(secure), Some(host)) = (security::https_upgrade(url), security::http_host(url))
-        else {
-            return false;
-        };
-        if self.http_allowed.contains(&host) {
-            return false;
-        }
-        let now = Instant::now();
-        if let Some((tried, at)) = self.https_tried.get(&tab)
-            && *tried == host
-            && now.duration_since(*at) < Duration::from_secs(15)
-        {
-            self.chrome_call(
-                "toast",
-                &format!("{host} güvenli bağlantı sunmuyor; http ile açıldı"),
-            );
-            self.http_allowed.insert(host);
-            return false;
-        }
+    }
+
+    fn open_secure(&mut self, tab: TabId, url: String) {
         let Some(view) = self.views.get(&tab) else {
-            return false;
+            return;
         };
-        self.https_tried.insert(tab, (host, now));
-        let _ = view.load_url(&secure);
+        let _ = view.load_url(&url);
         if let Some(t) = self.tabs.get_mut(tab) {
-            t.url = secure;
+            t.url = url;
             t.loading = true;
         }
         self.render();
-        true
+    }
+
+    fn toast_https_unavailable(&self, host: &str) {
+        self.chrome_call(
+            "toast",
+            &format!("{host} güvenli bağlantı sunmuyor; http ile açıldı"),
+        );
+    }
+
+    fn guard(&self) -> MutexGuard<'_, HttpsGuard> {
+        lock(&self.https)
     }
 
     /// Günde bir kez (ya da `manual` ise hemen) yeni sürüm var mı diye arka planda bakar.

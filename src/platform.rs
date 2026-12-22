@@ -45,6 +45,86 @@ pub fn set_view_theme(view: &WebView, theme: Theme) {
     }
 }
 
+/// Şifre kaydetmeyi motorun kendisi yapabiliyor mu?
+pub const CAN_SAVE_PASSWORDS: bool = cfg!(windows);
+
+/// WebView2'nin "şifre kaydedilsin mi?" sorusunu ve otomatik doldurmasını açar/kapatır.
+/// Şifreleri WebView2, Windows hesabına bağlı şifreleme ile saklar; Hafif onları görmez.
+#[allow(unused_variables)]
+pub fn set_password_saving(view: &WebView, on: bool) {
+    #[cfg(windows)]
+    {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings4;
+        use windows_core::Interface;
+        use wry::WebViewExtWindows;
+        let result = unsafe {
+            view.webview()
+                .Settings()
+                .and_then(|s| s.cast::<ICoreWebView2Settings4>())
+                .and_then(|s| s.SetIsPasswordAutosaveEnabled(on))
+        };
+        if let Err(err) = result {
+            eprintln!("hafif: şifre kaydetme ayarlanamadı: {err}");
+        }
+    }
+}
+
+/// Çerezleri, site verilerini ve önbelleği siler; kayıtlı şifrelere dokunmaz.
+pub fn clear_site_data(view: &WebView) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_BROWSING_DATA_KINDS, COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE,
+            COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE,
+        };
+        clear_browsing_data(
+            view,
+            COREWEBVIEW2_BROWSING_DATA_KINDS(
+                COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE.0
+                    | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0,
+            ),
+        )
+    }
+    #[cfg(not(windows))]
+    view.clear_all_browsing_data().map_err(|e| e.to_string())
+}
+
+/// Kayıtlı bütün şifreleri siler.
+#[allow(unused_variables)]
+pub fn clear_passwords(view: &WebView) -> Result<(), String> {
+    #[cfg(windows)]
+    return clear_browsing_data(
+        view,
+        webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_BROWSING_DATA_KINDS_PASSWORD_AUTOSAVE,
+    );
+    #[cfg(not(windows))]
+    Err("bu sistemde desteklenmiyor".into())
+}
+
+#[cfg(windows)]
+fn clear_browsing_data(
+    view: &WebView,
+    kinds: webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_BROWSING_DATA_KINDS,
+) -> Result<(), String> {
+    use webview2_com::ClearBrowsingDataCompletedHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_13, ICoreWebView2Profile2};
+    use windows_core::Interface;
+    use wry::WebViewExtWindows;
+    unsafe {
+        view.webview()
+            .cast::<ICoreWebView2_13>()
+            .and_then(|w| w.Profile())
+            .and_then(|p| p.cast::<ICoreWebView2Profile2>())
+            .and_then(|p| {
+                p.ClearBrowsingData(
+                    kinds,
+                    &ClearBrowsingDataCompletedHandler::create(Box::new(|_| Ok(()))),
+                )
+            })
+            .map_err(|e| e.message())
+    }
+}
+
 #[cfg(windows)]
 fn wry_theme(theme: Theme) -> wry::Theme {
     match theme {

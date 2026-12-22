@@ -54,6 +54,10 @@ pub struct Settings {
     pub permissions: SitePermissions,
     /// Günde bir kez yeni Hafif sürümü var mı diye bak (sadece haber verir, kendisi kurmaz).
     pub check_updates: bool,
+    /// Giriş yapınca şifreyi kaydetmeyi öner (Windows; şifreleri WebView2 saklar).
+    pub save_passwords: bool,
+    /// Araç çubuğunda toplam RAM kullanımını göster.
+    pub show_memory: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +87,8 @@ impl Default for Settings {
             clear_on_exit: false,
             permissions: SitePermissions::default(),
             check_updates: true,
+            save_passwords: true,
+            show_memory: true,
         }
     }
 }
@@ -125,6 +131,8 @@ pub struct Paths {
     pub zoom: PathBuf,
     /// Güncelleme denetiminin durumu.
     pub update: PathBuf,
+    /// İkinci kez çalıştırılan Hafif'in isteğini bıraktığı yer: Windows'ta klasör, Linux'ta soket.
+    pub handover: PathBuf,
 }
 
 impl Paths {
@@ -145,6 +153,7 @@ impl Paths {
             downloads: data.join("downloads.json"),
             zoom: data.join("zoom.json"),
             update: data.join("update.json"),
+            handover: data.join(if cfg!(windows) { "istek" } else { "hafif.sock" }),
         }
     }
 }

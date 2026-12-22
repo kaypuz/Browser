@@ -109,6 +109,9 @@ Sol üst köşedeki **Hafif logosuna** tıkla (ya da **Ctrl+Shift+A**). Sayfa sa
 
 ## Kolaylık
 
+- **Varsayılan tarayıcı** (Ayarlar → Genel, Windows ve Linux): başka programlarda tıklanan bağlantılar
+  Hafif'te, açık pencerede yeni sekme olarak açılır. Windows son onayı kendi ayar sayfasında ister.
+  Hafif'i sabit bir klasöre koyduktan sonra yap; klasörü taşırsan Hafif'i bir kez elle açman yeterli.
 - **Okuma modu (F9 ya da adres çubuğundaki kitap düğmesi):** sayfadaki asıl yazı reklamsız, menüsüz,
   büyük ve rahat bir yazı tipiyle açılır. Esc ya da aynı düğme kapatır.
 - **Yer imlerini içe aktar** (Ayarlar → Yer imleri ve geçmiş): bilgisayardaki Chrome, Edge, Brave,
@@ -124,10 +127,16 @@ Sol üst köşedeki **Hafif logosuna** tıkla (ya da **Ctrl+Shift+A**). Sayfa sa
   simgesi görünür; tıklayınca ne anlama geldiği yazar.
 - **Her zaman güvenli bağlantı (HTTPS)** (Ayarlar → Gizlilik ve güvenlik, varsayılan kapalı): `http://`
   ile açılan siteler `https://` ile açılır. Yerel ağ adresleri (localhost, 192.168.x.x, .local…) çevrilmez.
-  Site https'ten tekrar http'ye yönlendirirse o oturumda http ile açılır. Bir siteyi yine de http ile
+  Windows'ta bağlantılar ve yönlendirmeler de istek gönderilmeden önce çevrilir, yani şifresiz istek hiç
+  çıkmaz. Linux ve macOS'ta adres çubuğundan, yer imlerinden, yeni sekmede ya da başka programdan açılanlar
+  için de öyledir; sayfa içindeki bir `http://` bağlantısına tıklayınca ise ilk istek şifresiz gidebilir.
+  Site ısrarla https'ten http'ye geri yönlendirirse o oturumda http ile açılır. Bir siteyi yine de http ile
   açmak için adres çubuğuna başında `http://` ile yaz.
 - **Kapatınca çerezleri ve site verilerini sil** (varsayılan kapalı): Hafif her açıldığında bütün sitelerden
-  çıkış yapılmış olur. Geçmiş, yer imleri ve indirilenler listesi silinmez. "Şimdi sil" düğmesi hemen siler.
+  çıkış yapılmış olur. Geçmiş, yer imleri, indirilenler listesi ve kayıtlı şifreler silinmez. "Şimdi sil" düğmesi hemen siler.
+- **Şifreleri kaydet** (Windows, varsayılan açık): giriş yapınca şifreyi kaydetmeyi önerir ve sonraki
+  girişte doldurur. Şifreleri Hafif değil WebView2 saklar (Windows hesabına bağlı şifreleme ile, sadece bu
+  bilgisayarda). Gizli sekmede kaydedilmez. Ayarlar'dan hepsi silinebilir; tek tek görme ve düzenleme yok.
 - **Site izinleri:** kamera, mikrofon, konum, bildirimler ve ekran paylaşımı için "Site sorsun",
   "Her zaman izin ver" ya da "Her zaman engelle" (tüm siteler için). Windows'ta "Site sorsun" seçiliyken
   izin penceresi çıkar; Linux'ta (WebKitGTK soru penceresi göstermediği için) istek reddedilir.
@@ -170,6 +179,9 @@ Hafif zaten açıksa sekme açık pencerede açılır; ikinci bir pencere açıl
   tamamen kapatılır; sadece adresi ve başlığı saklanır. Uyuyan sekme "z" işaretiyle soluk görünür ve
   tıklayınca kaldığı adresten yeniden yüklenir.
 - **Hepsini şimdi uyut:** Araç çubuğundaki "Zz" düğmesi, öndeki dışındaki tüm sekmeleri anında uyutur.
+- **RAM göstergesi:** Araç çubuğu, Hafif'in bütün süreçleriyle birlikte kullandığı toplam RAM'i gösterir
+  (5 saniyede bir yenilenir; Ayarlar → Performans'tan kapatılabilir). macOS'ta gösterilmez: orada motorun
+  süreçleri ayırt edilemiyor.
 - **Uyuyarak geri gelen oturum:** Tarayıcıyı kapatıp açınca sekmeler geri gelir ama sadece öndeki yüklenir.
 - **Ekran kartı hızlandırmasını kapatma:** VRAM kullanımını neredeyse sıfıra indirir. Karşılığında
   video ve animasyonlar işlemciye yüklenir. (Windows ve Linux; macOS'ta sistem yönetir.)
@@ -264,7 +276,10 @@ src/
   library.rs     yer imleri ve geçmiş: ekleme, silme, arama, adres önerileri (test edilir)
   downloads.rs   indirilenler listesi; dosyayı açma / klasörde gösterme (test edilir)
   zoom.rs        site başına yakınlaştırma (test edilir)
-  security.rs    "her zaman HTTPS" kuralı ve site izinleri (test edilir)
+  security.rs    "her zaman HTTPS" kuralı, site izinleri, site verilerini silme (test edilir)
+  launch.rs      komut satırı, tek pencere, Windows görev çubuğu menüsü (test edilir)
+  default_browser.rs  varsayılan tarayıcı yapma (test edilir)
+  memory.rs      RAM göstergesi için ölçüm (test edilir)
   update.rs      günlük güncelleme denetimi (test edilir)
   import.rs      Chrome / Edge / Brave yer imlerini okuma (test edilir)
   platform.rs    Windows / Linux'a özel kaynak ve tema ayarları

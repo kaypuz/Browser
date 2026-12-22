@@ -121,6 +121,12 @@
   #zoom-pill:hover { filter: brightness(.95); }
   body.zoomed #zoom-pill { display: flex; }
   body.zoomed #address { padding-right: 92px; }
+  /* RAM göstergesi */
+  #ram { display: none; flex: none; height: 26px; padding: 0 9px; border-radius: 13px; font-size: 12px; font-weight: 600;
+    font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted); }
+  #ram:hover { background: var(--tab-hover); }
+  #ram.show { display: block; }
+  @media (max-width: 620px) { #ram.show { display: none; } }
   #dl-button { display: none; color: var(--accent); }
   #dl-button.show { display: grid; }
 
@@ -447,6 +453,7 @@
     <button class="icon" id="adblock" title="Reklam engelleyici açık (kapatmak için tıkla)" aria-label="Reklam engelleyici" aria-pressed="true">
       <svg viewBox="0 0 24 24"><path class="shield" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path class="slash" d="M3 3l18 18"/></svg>
     </button>
+    <button id="ram" title="Hafif'in şu an kullandığı toplam RAM (bütün sekmelerle). Ayarlar için tıkla."></button>
     <button class="icon" id="sleep" title="Arka plandaki sekmeleri uyut (RAM boşaltır)" aria-label="Arka plandaki sekmeleri uyut">
       <svg viewBox="0 0 24 24"><path d="M3 9h7l-7 9h7"/><path d="M14 4h7l-7 8h7"/></svg>
     </button>
@@ -557,8 +564,16 @@
             <div><div class="t">Her zaman güvenli bağlantı (HTTPS)</div><div class="d">http:// ile açılan siteler https:// ile açılır. Bir siteyi yine de http ile açmak için adres çubuğuna başında http:// ile yaz.</div></div>
             <input type="checkbox" class="switch" id="s-https" aria-label="Her zaman güvenli bağlantı">
           </div>
+          <div class="opt pw" data-keys="şifre parola kaydet hatırla giriş">
+            <div><div class="t">Şifreleri kaydet</div><div class="d">Giriş yapınca şifreyi kaydetmeyi önerir, sonra kendisi doldurur. Şifreler sadece bu bilgisayarda, şifreli durur. Gizli sekmede kaydedilmez.</div></div>
+            <input type="checkbox" class="switch" id="s-passwords" aria-label="Şifreleri kaydet">
+          </div>
+          <div class="opt pw" data-keys="şifre parola sil temizle">
+            <div><div class="t">Kayıtlı şifreler</div><div class="d">Kayıtlı bütün şifreleri siler.</div></div>
+            <button type="button" class="set-btn danger" id="s-clear-passwords">Hepsini sil</button>
+          </div>
           <div class="opt" data-keys="çerez site verisi kapatınca sil oturum">
-            <div><div class="t">Kapatınca çerezleri ve site verilerini sil</div><div class="d">Hafif her açıldığında sitelerden çıkış yapılmış olur. Geçmiş ve yer imleri silinmez.</div></div>
+            <div><div class="t">Kapatınca çerezleri ve site verilerini sil</div><div class="d">Hafif her açıldığında sitelerden çıkış yapılmış olur. Geçmiş, yer imleri ve kayıtlı şifreler silinmez.</div></div>
             <input type="checkbox" class="switch" id="s-clearexit" aria-label="Kapatınca çerezleri sil">
           </div>
           <div class="opt" data-keys="çerez site verisi temizle sil şimdi">
@@ -583,6 +598,10 @@
 
         <section class="card" id="card-general">
           <h2>Başlangıç ve arama</h2>
+          <div class="opt" id="opt-default" data-keys="varsayılan tarayıcı bağlantı link aç">
+            <div><div class="t">Varsayılan tarayıcı</div><div class="d" id="default-info"></div></div>
+            <button type="button" class="set-btn" id="make-default">Varsayılan yap</button>
+          </div>
           <div class="opt" data-keys="arama motoru google duckduckgo">
             <div><div class="t">Arama motoru</div><div class="d">Adres çubuğuna yazdığın aramalar</div></div>
             <select class="set-field" id="s-engine" aria-label="Arama motoru"></select>
@@ -627,6 +646,10 @@
           <div class="opt" data-keys="ekran kartı hızlandırma gpu vram">
             <div><div class="t">Ekran kartı hızlandırması</div><div class="d">Kapatınca VRAM neredeyse sıfıra iner · yeniden başlatınca geçerli</div></div>
             <input type="checkbox" class="switch" id="s-gpu" aria-label="Ekran kartı hızlandırması">
+          </div>
+          <div class="opt" id="opt-ram" data-keys="ram bellek gösterge araç çubuğu">
+            <div><div class="t">RAM göstergesi</div><div class="d">Araç çubuğunda Hafif'in toplam RAM kullanımını gösterir</div></div>
+            <input type="checkbox" class="switch" id="s-ram" aria-label="RAM göstergesi">
           </div>
           <div class="notice" id="restart">Bu değişiklik, Hafif'i kapatıp açınca geçerli olur.</div>
         </section>
@@ -882,6 +905,7 @@
     document.body.classList.toggle('update', !!upd && !state.panel);
     $('update-version').textContent = upd ? `Hafif ${upd}` : '';
     const zoom = tab && tab.zoom ? tab.zoom : 100;
+    showMemory();
     document.body.classList.toggle('zoomed', zoom !== 100);
     $('zoom-pill').textContent = '%' + zoom;
     $('m-zoom-val').textContent = '%' + zoom;
@@ -1208,6 +1232,8 @@
     SLEEP_STEPS.forEach((v, i) => { if (Math.abs(v - minutes) < Math.abs(SLEEP_STEPS[best] - minutes)) best = i; });
     return best;
   }
+  const showMemory = () => $('ram').classList.toggle('show',
+    !!$('ram').textContent && !!state.can_show_memory && state.settings?.show_memory !== false);
   function fillSettings() {
     const s = state.settings;
     const engine = $('s-engine');
@@ -1242,6 +1268,16 @@
     $('import-info').textContent = sources.length ? 'Chrome, Edge, Brave gibi tarayıcılardan; zaten olanlar atlanır'
       : 'Bu bilgisayarda Chrome, Edge ya da Brave yer imi bulunamadı';
     $('s-clearexit').checked = !!s.clear_on_exit;
+    $('s-passwords').checked = s.save_passwords !== false;
+    $('s-ram').checked = s.show_memory !== false;
+    for (const el of document.querySelectorAll('.opt.pw')) el.style.display = state.can_save_passwords ? '' : 'none';
+    $('opt-ram').style.display = state.can_show_memory ? '' : 'none';
+    $('opt-default').style.display = state.default_browser == null ? 'none' : '';
+    $('default-info').textContent = state.default_browser
+      ? 'Hafif varsayılan tarayıcın' : 'Başka programlarda tıkladığın bağlantılar Hafif\'te açılsın';
+    $('make-default').disabled = false;
+    $('make-default').textContent = 'Varsayılan yap';
+    $('make-default').style.display = state.default_browser ? 'none' : '';
     const perms = s.permissions || {};
     for (const sel of document.querySelectorAll('select.perm')) sel.value = perms[sel.dataset.perm] || 'ask';
     $('history-count').textContent = state.history_count
@@ -1273,6 +1309,8 @@
         https_only: $('s-https').checked,
         check_updates: $('s-updates').checked,
         clear_on_exit: $('s-clearexit').checked,
+        save_passwords: $('s-passwords').checked,
+        show_memory: $('s-ram').checked,
         permissions: Object.fromEntries([...document.querySelectorAll('select.perm')].map((sel) => [sel.dataset.perm, sel.value])),
       },
     });
@@ -1473,6 +1511,10 @@
       address.focus();
       address.select();
     },
+    memory(text) {
+      $('ram').textContent = text;
+      showMemory();
+    },
     toast(text) {
       const t = $('toast');
       t.textContent = text;
@@ -1616,21 +1658,35 @@
 
   for (const sel of document.querySelectorAll('select.perm')) sel.addEventListener('change', saveSettings);
   $('perm-linux').style.display = /Linux/.test(navigator.platform) ? '' : 'none';
-  let clearDataArmed = false;
-  const clearData = $('s-clear-data');
-  clearData.addEventListener('click', () => {
-    if (!clearDataArmed) { clearDataArmed = true; clearData.textContent = 'Emin misin? Sil'; return; }
-    clearDataArmed = false; clearData.textContent = 'Şimdi sil';
-    send('clear-site-data');
+  // Geri alınamayan silmeler ikinci tıklamada yapılır.
+  function confirmClick(button, command) {
+    const label = button.textContent;
+    let armed = false;
+    button.addEventListener('click', () => {
+      armed = !armed;
+      button.textContent = armed ? 'Emin misin? Sil' : label;
+      if (!armed) send(command);
+    });
+    button.addEventListener('blur', () => { armed = false; button.textContent = label; });
+  }
+  confirmClick($('s-clear-data'), 'clear-site-data');
+  confirmClick($('s-clear-passwords'), 'clear-passwords');
+  $('make-default').addEventListener('click', (e) => {
+    e.currentTarget.disabled = true;
+    e.currentTarget.textContent = 'Ayarlanıyor…';
+    send('make-default');
   });
-  clearData.addEventListener('blur', () => { clearDataArmed = false; clearData.textContent = 'Şimdi sil'; });
+  $('ram').addEventListener('click', () => {
+    if (state.panel !== 'settings') openPanel('settings');
+    setTimeout(() => document.querySelector('.set-nav a[data-to="card-perf"]').click(), 150);
+  });
   $('site-info').addEventListener('click', () => {
     const url = activeTab()?.url || '';
     window.hafif.toast(/^https:/i.test(url)
       ? 'Bağlantı güvenli: bu siteyle aranda giden bilgiler şifrelenir.'
       : 'Bu site güvenli değil: bağlantı şifrelenmiyor. Şifre ya da kart bilgisi girme.');
   });
-  for (const id of ['s-engine', 's-restore', 's-lowmem', 's-gpu', 's-adblock', 's-forcedark', 's-bmbar', 's-history', 's-sleep', 's-https', 's-clearexit', 's-updates']) {
+  for (const id of ['s-engine', 's-restore', 's-lowmem', 's-gpu', 's-adblock', 's-forcedark', 's-bmbar', 's-history', 's-sleep', 's-https', 's-clearexit', 's-updates', 's-passwords', 's-ram']) {
     $(id).addEventListener('change', saveSettings);
   }
   $('s-sleep').addEventListener('input', () => { $('sleep-val').textContent = sleepText(SLEEP_STEPS[Number($('s-sleep').value)]); });
