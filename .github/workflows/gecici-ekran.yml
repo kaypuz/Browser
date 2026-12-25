@@ -22,12 +22,9 @@ jobs:
           function Rect($t){ $r=New-Object U+R; [void][U]::GetWindowRect($h,[ref]$r); Write-Host "DURUM $t $($r.L),$($r.T),$($r.Ri),$($r.B) kapli=$([U]::IsZoomed($h)) kucuk=$([U]::IsIconic($h)) bitti=$($p.HasExited)"; $r }
           function Click($x,$y){ [void][U]::SetCursorPos($x,$y); Start-Sleep -Milliseconds 400; [U]::Down(); Start-Sleep -Milliseconds 80; [U]::Up(); Start-Sleep 2 }
           [void][U]::SetForegroundWindow($h); $r=(Rect 'acilis'); Shot 'acilis'
-          # taşıma
-          [void][U]::SetCursorPos($r.L+600,$r.T+20); Start-Sleep -Milliseconds 400; [U]::Down(); Start-Sleep -Milliseconds 500
-          foreach($d in 10,20,30,40){[void][U]::SetCursorPos($r.L+600+$d,$r.T+20+$d); Start-Sleep -Milliseconds 100}; [U]::Up(); Start-Sleep 2
-          $r=(Rect 'tasindi')
-          Click ($r.Ri-7-69) ($r.T+20); $r=(Rect 'buyutuldu'); Shot 'buyuk'
           $w=[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Width
-          Click ($w-69) 20; $r=(Rect 'geri')
-          Click ($r.Ri-7-115) ($r.T+20); [void](Rect 'kuculdu'); [void][U]::ShowWindow($h,9); Start-Sleep 2; $r=(Rect 'dondu')
-          Click ($r.Ri-7-23) ($r.T+20); Start-Sleep 2; Write-Host "DURUM kapat bitti=$($p.HasExited)"
+          # çift tıklama ekranı kaplatır
+          [void][U]::SetCursorPos($r.L+600,$r.T+20); Start-Sleep -Milliseconds 400
+          [U]::Down(); [U]::Up(); Start-Sleep -Milliseconds 120; [U]::Down(); [U]::Up(); Start-Sleep 2; $r=(Rect 'cift')
+          if(-not [U]::IsZoomed($h)){ [void][U]::ShowWindow($h,3); Start-Sleep 2 }
+          Click ($w-23) 20; Start-Sleep 2; Write-Host "DURUM kapat bitti=$($p.HasExited) kod=$($p.ExitCode)"
