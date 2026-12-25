@@ -1,6 +1,6 @@
 [package]
 name = "hafif"
-version = "0.6.1"
+version = "0.7.1"
 edition = "2024"
 rust-version = "1.92"
 description = "Rust ile yazılmış, az RAM ve VRAM kullanan hafif bir web tarayıcısı"
