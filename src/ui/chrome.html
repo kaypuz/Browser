@@ -718,7 +718,7 @@
               <div class="d">Rust ile yazılmış, az RAM ve ekran kartı belleği kullanan tarayıcı.</div></div>
           </div>
           <div class="opt" data-keys="güncelleme yeni sürüm denetle">
-            <div><div class="t">Yeni sürümü haber ver</div><div class="d">Günde bir kez bakar; kendisi indirip kurmaz</div></div>
+            <div><div class="t">Yeni sürümü haber ver</div><div class="d">Açılışta ve birkaç saatte bir bakar; kendisi indirip kurmaz</div></div>
             <input type="checkbox" class="switch" id="s-updates" aria-label="Yeni sürümü haber ver">
           </div>
           <div class="opt" data-keys="güncelleme yeni sürüm denetle şimdi">
@@ -1284,8 +1284,10 @@
     $('s-updates').checked = s.check_updates !== false;
     const up = state.update || {};
     $('update-check').disabled = !!up.checking;
+    $('update-check').textContent = up.newer ? 'İndirme sayfasını aç' : 'Şimdi denetle';
     $('update-info').textContent = up.checking ? 'Denetleniyor…'
       : up.newer ? `Yeni sürüm var: Hafif ${up.latest}`
+      : up.failed ? 'Denetlenemedi · internet bağlantını kontrol edip yeniden dene'
       : up.last_check ? `Hafif güncel · son denetim ${ago(up.last_check)}` : 'Henüz denetlenmedi';
     const sources = state.import_sources || [];
     const sel = $('import-source');
@@ -1691,7 +1693,9 @@
   $('reader-btn').addEventListener('click', () => send('reader'));
   $('update-open').addEventListener('click', () => send('open-update'));
   $('update-later').addEventListener('click', () => send('dismiss-update'));
-  $('update-check').addEventListener('click', () => send('check-update'));
+  $('update-check').addEventListener('click', () => {
+    if (state.update?.newer) { closePanel(); send('open-update'); } else send('check-update');
+  });
   $('import-go').addEventListener('click', () => send('import-bookmarks', { source: Number($('import-source').value) }));
   $('m-zoom-in').addEventListener('click', () => send('zoom-in'));
   $('m-zoom-out').addEventListener('click', () => send('zoom-out'));

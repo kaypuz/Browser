@@ -1,4 +1,4 @@
-//! Güncelleme bildirimi: günde bir kez GitHub'daki son sürüme bakar.
+//! Güncelleme bildirimi: açılışta ve birkaç saatte bir GitHub'daki son sürüme bakar.
 //! Hiçbir şey indirmez ya da kurmaz; yeni sürüm varsa sadece haber verir.
 
 use serde::{Deserialize, Serialize};
@@ -8,32 +8,48 @@ use std::time::Duration;
 const LATEST_API: &str = "https://api.github.com/repos/kaypuz/Browser/releases/latest";
 /// "İndir" düğmesinin açtığı sayfa.
 pub const RELEASES_PAGE: &str = "https://github.com/kaypuz/Browser/releases/latest";
-/// İki denetim arasındaki süre (saniye).
-pub const CHECK_EVERY: u64 = 24 * 60 * 60;
-/// Denetim başarısız olursa bu kadar sonra yeniden denenir (saniye).
-pub const RETRY_AFTER: u64 = 60 * 60;
+/// Hafif açıkken iki denetim arasındaki süre (saniye).
+pub const CHECK_EVERY: u64 = 3 * 60 * 60;
+/// Açılışta ve Ayarlar açılınca: son denetim bundan eskiyse yeniden bakılır.
+pub const FRESH_FOR: u64 = 10 * 60;
+/// Denetim başarısız olursa bu kadar sonra yeniden denenir.
+const RETRY_AFTER: u64 = 10 * 60;
+/// "Daha sonra" bildirimi bu kadar susturur.
+const SNOOZE_FOR: u64 = 24 * 60 * 60;
 
 /// `update.json`: son denetim ve kullanıcının "daha sonra" dediği sürüm.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UpdateState {
-    /// Son denetim, Unix saniyesi.
+    /// Son başarılı denetim, Unix saniyesi.
     pub last_check: u64,
     /// Bulunan en son sürüm (ör. "0.6.0").
     pub latest: String,
-    /// Bildirimi kapatılan sürüm; bir sonraki sürüme kadar tekrar gösterilmez.
+    /// "Daha sonra" denen sürüm ve zamanı; bir gün sonra yeniden hatırlatılır.
     pub dismissed: String,
+    pub dismissed_at: u64,
+    /// Son denetim başarısız olduysa zamanı, yoksa 0. Diske yazılmaz.
+    #[serde(skip)]
+    pub failed_at: u64,
 }
 
 impl UpdateState {
     /// Gösterilecek yeni sürüm varsa onu verir.
-    pub fn available(&self, current: &str) -> Option<&str> {
-        (is_newer(&self.latest, current) && self.dismissed != self.latest)
-            .then_some(self.latest.as_str())
+    pub fn available(&self, current: &str, now: u64) -> Option<&str> {
+        let snoozed =
+            self.dismissed == self.latest && now.saturating_sub(self.dismissed_at) < SNOOZE_FOR;
+        (is_newer(&self.latest, current) && !snoozed).then_some(self.latest.as_str())
     }
 
-    pub fn due(&self, now: u64) -> bool {
-        now.saturating_sub(self.last_check) >= CHECK_EVERY
+    /// Son denetimin üzerinden `every` saniye geçti mi? Az önce başarısız olduysa beklenir.
+    pub fn due(&self, now: u64, every: u64) -> bool {
+        now.saturating_sub(self.last_check) >= every
+            && now.saturating_sub(self.failed_at) >= RETRY_AFTER
+    }
+
+    pub fn snooze(&mut self, now: u64) {
+        self.dismissed = self.latest.clone();
+        self.dismissed_at = now;
     }
 }
 
@@ -117,11 +133,37 @@ mod tests {
             latest: "0.7.0".into(),
             ..UpdateState::default()
         };
-        assert_eq!(s.available("0.6.0"), Some("0.7.0"));
-        s.dismissed = "0.7.0".into();
-        assert_eq!(s.available("0.6.0"), None);
-        assert!(s.due(CHECK_EVERY));
-        s.last_check = 10;
-        assert!(!s.due(20));
+        let now = 1_000_000;
+        assert_eq!(s.available("0.6.0", now), Some("0.7.0"));
+        assert_eq!(s.available("0.7.0", now), None);
+        // "Daha sonra" bir gün susturur, sonsuza kadar değil; yeni sürümü hiç susturmaz.
+        s.snooze(now);
+        assert_eq!(s.available("0.6.0", now + 60), None);
+        assert_eq!(s.available("0.6.0", now + SNOOZE_FOR), Some("0.7.0"));
+        s.latest = "0.8.0".into();
+        assert_eq!(s.available("0.6.0", now + 60), Some("0.8.0"));
+    }
+
+    #[test]
+    fn old_versions_permanent_dismissal_ends() {
+        let s: UpdateState =
+            serde_json::from_str(r#"{"last_check":5,"latest":"0.7.1","dismissed":"0.7.1"}"#)
+                .unwrap();
+        assert_eq!(s.available("0.6.0", 1_000_000), Some("0.7.1"));
+    }
+
+    #[test]
+    fn checks_again_when_stale_or_after_a_failure() {
+        let now = 1_000_000;
+        let mut s = UpdateState::default();
+        assert!(s.due(now, CHECK_EVERY));
+        s.failed_at = now;
+        assert!(!s.due(now + 1, FRESH_FOR));
+        assert!(s.due(now + RETRY_AFTER, CHECK_EVERY));
+        s.failed_at = 0;
+        s.last_check = now;
+        assert!(!s.due(now + FRESH_FOR - 1, FRESH_FOR));
+        assert!(s.due(now + FRESH_FOR, FRESH_FOR));
+        assert!(!s.due(now + FRESH_FOR, CHECK_EVERY));
     }
 }

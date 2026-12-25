@@ -383,6 +383,8 @@ struct UpdateView<'a> {
     checking: bool,
     /// Son denetim, Unix saniyesi; 0 = hiç.
     last_check: u64,
+    /// Son denetim başarısız oldu.
+    failed: bool,
 }
 
 #[derive(Serialize)]
@@ -630,7 +632,7 @@ impl Browser {
         };
         browser.load_ad_list();
         browser.restore_or_start();
-        browser.check_update(false);
+        browser.check_update_if_older(update::FRESH_FOR);
         default_browser::refresh();
         Ok(browser)
     }
@@ -884,7 +886,11 @@ impl Browser {
         if self.session_dirty {
             self.save_session();
         }
-        self.check_update(false);
+        self.check_update_if_older(update::CHECK_EVERY);
+        // "Daha sonra" süresi dolunca bant geri gelir; sayfa ona yer açsın.
+        if self.update_bar_shown() {
+            self.layout();
+        }
         if self.history_dirty {
             self.save_history();
         }
@@ -911,7 +917,11 @@ impl Browser {
     }
 
     fn update_bar_shown(&self) -> bool {
-        self.settings.check_updates && self.update.available(env!("CARGO_PKG_VERSION")).is_some()
+        self.settings.check_updates
+            && self
+                .update
+                .available(env!("CARGO_PKG_VERSION"), unix_now())
+                .is_some()
     }
 
     /// Arayüz pencerenin tamamını kaplıyor mu (panel ya da adres önerileri).
@@ -1172,7 +1182,7 @@ impl Browser {
                 }
                 if previous.check_updates != self.settings.check_updates {
                     self.layout();
-                    self.check_update(false);
+                    self.check_update_if_older(update::FRESH_FOR);
                 }
                 self.guard().enabled = self.settings.https_only;
                 if previous.save_passwords != self.settings.save_passwords {
@@ -1338,16 +1348,16 @@ impl Browser {
             ChromeCommand::WindowClose => {
                 let _ = self.proxy.send_event(UserEvent::Quit);
             }
-            ChromeCommand::CheckUpdate => self.check_update(true),
+            ChromeCommand::CheckUpdate => self.start_update_check(true),
             ChromeCommand::DismissUpdate => {
-                self.update.dismissed = self.update.latest.clone();
+                self.update.snooze(unix_now());
                 self.save_update_state();
                 self.layout();
                 self.render();
             }
             ChromeCommand::OpenUpdate => {
                 self.new_tab(Some(update::RELEASES_PAGE), false, false);
-                self.update.dismissed = self.update.latest.clone();
+                self.update.snooze(unix_now());
                 self.save_update_state();
                 self.layout();
                 self.render();
@@ -2058,6 +2068,7 @@ impl Browser {
         if panel == Some(Panel::Settings) {
             self.import_sources = import::find_sources();
             self.is_default_browser = default_browser::is_default();
+            self.check_update_if_older(update::FRESH_FOR);
         }
         if matches!(panel, Some(Panel::History | Panel::Settings | Panel::Menu)) {
             self.history_query.clear();
@@ -2152,7 +2163,7 @@ impl Browser {
                 .count(),
             update: UpdateView {
                 available: if self.settings.check_updates {
-                    self.update.available(env!("CARGO_PKG_VERSION"))
+                    self.update.available(env!("CARGO_PKG_VERSION"), unix_now())
                 } else {
                     None
                 },
@@ -2160,6 +2171,7 @@ impl Browser {
                 newer: update::is_newer(&self.update.latest, env!("CARGO_PKG_VERSION")),
                 checking: self.update_checking,
                 last_check: self.update.last_check,
+                failed: self.update.failed_at > 0,
             },
             import_sources: self
                 .import_sources
@@ -2220,12 +2232,16 @@ impl Browser {
         lock(&self.https)
     }
 
-    /// Günde bir kez (ya da `manual` ise hemen) yeni sürüm var mı diye arka planda bakar.
-    fn check_update(&mut self, manual: bool) {
+    /// Son denetim `seconds` saniyeden eskiyse yeni sürüm var mı diye arka planda bakar.
+    fn check_update_if_older(&mut self, seconds: u64) {
+        if self.settings.check_updates && self.update.due(unix_now(), seconds) {
+            self.start_update_check(false);
+        }
+    }
+
+    fn start_update_check(&mut self, manual: bool) {
         self.update_manual |= manual;
-        if self.update_checking
-            || (!manual && (!self.settings.check_updates || !self.update.due(unix_now())))
-        {
+        if self.update_checking {
             return;
         }
         self.update_checking = true;
@@ -2251,6 +2267,7 @@ impl Browser {
         match result {
             Ok(latest) => {
                 self.update.last_check = now;
+                self.update.failed_at = 0;
                 self.update.latest = latest;
                 if manual {
                     // Elle denetlenince, daha önce kapatılan bildirim de yeniden gösterilir.
@@ -2265,9 +2282,7 @@ impl Browser {
             }
             Err(err) => {
                 eprintln!("hafif: güncelleme denetlenemedi: {err}");
-                // Bir saat sonra yeniden denensin.
-                self.update.last_check =
-                    now.saturating_sub(update::CHECK_EVERY - update::RETRY_AFTER);
+                self.update.failed_at = now;
                 if manual {
                     self.chrome_call(
                         "toast",

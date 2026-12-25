@@ -52,7 +52,7 @@ pub struct Settings {
     pub clear_on_exit: bool,
     /// Kamera, mikrofon, konum… isteklerine verilecek cevap.
     pub permissions: SitePermissions,
-    /// Günde bir kez yeni Hafif sürümü var mı diye bak (sadece haber verir, kendisi kurmaz).
+    /// Arada bir yeni Hafif sürümü var mı diye bak (sadece haber verir, kendisi kurmaz).
     pub check_updates: bool,
     /// Giriş yapınca şifreyi kaydetmeyi öner (Windows; şifreleri WebView2 saklar).
     pub save_passwords: bool,

@@ -120,8 +120,8 @@ Sol üst köşedeki **Hafif logosuna** tıkla (ya da **Ctrl+Shift+A**). Sayfa sa
 - **Yer imlerini içe aktar** (Ayarlar → Yer imleri ve geçmiş): bilgisayardaki Chrome, Edge, Brave,
   Chromium ya da Vivaldi profilleri listelenir; seçip "Aktar"a basınca yer imleri (klasörleri düzleştirilerek)
   eklenir. Zaten olanlar atlanır, o tarayıcıya hiçbir şey yazılmaz.
-- **Güncelleme bildirimi:** Hafif günde bir kez GitHub'daki son sürüme bakar. Yeni sürüm varsa araç
-  çubuğunun altında bir bant çıkar: "İndirme sayfasını aç" ya da "Daha sonra". Hafif kendini indirip
+- **Güncelleme bildirimi:** Hafif açılışta, Ayarlar'ı açınca ve 3 saatte bir GitHub'daki son sürüme bakar. Yeni sürüm varsa araç
+  çubuğunun altında bir bant çıkar: "İndirme sayfasını aç" ya da "Daha sonra" (bir gün sonra yeniden hatırlatır). Hafif kendini indirip
   kurmaz. Ayarlar → Hakkında'dan kapatılabilir ya da "Şimdi denetle" ile hemen bakılabilir.
 
 ## Gizlilik ve güvenlik
@@ -283,7 +283,7 @@ src/
   launch.rs      komut satırı, tek pencere, Windows görev çubuğu menüsü (test edilir)
   default_browser.rs  varsayılan tarayıcı yapma (test edilir)
   memory.rs      RAM göstergesi için ölçüm (test edilir)
-  update.rs      günlük güncelleme denetimi (test edilir)
+  update.rs      güncelleme denetimi (test edilir)
   import.rs      Chrome / Edge / Brave yer imlerini okuma (test edilir)
   platform.rs    Windows / Linux'a özel kaynak ve tema ayarları
   ui/chrome.html sekme çubuğu, adres ve yer imleri çubuğu; ayarlar, yer imleri, geçmiş sayfaları
