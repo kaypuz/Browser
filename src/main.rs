@@ -67,7 +67,15 @@ fn main() {
             }
         });
     }
-    let window = WindowBuilder::new()
+    let window = WindowBuilder::new();
+    // Windows'ta ayrı başlık çubuğu yok: sekmeler en üstte durur, pencere düğmelerini arayüz
+    // çizer. Gölge, kenardan boyutlandırma ve ekran kenarına yapıştırma yine sistemindir.
+    #[cfg(windows)]
+    let window = {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        window.with_decorations(false).with_undecorated_shadow(true)
+    };
+    let window = window
         .with_title("Hafif")
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
         .with_min_inner_size(LogicalSize::new(480.0, 320.0))
@@ -101,7 +109,7 @@ fn main() {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => browser.tick(),
             Event::WindowEvent { event, .. } => match event {
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                    browser.layout()
+                    browser.on_resize()
                 }
                 // Sistem teması değişti ("Sistem" seçiliyken arayüz ve sitelere yansısın).
                 WindowEvent::Focused(true) => browser.on_focus(),
@@ -113,6 +121,11 @@ fn main() {
                 }
                 _ => {}
             },
+            Event::UserEvent(UserEvent::Quit) => {
+                browser.shutdown();
+                *control_flow = ControlFlow::Exit;
+                return;
+            }
             Event::UserEvent(event) => browser.handle(event),
             _ => {}
         }

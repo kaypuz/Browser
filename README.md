@@ -84,6 +84,9 @@ Sol üst köşedeki **Hafif logosuna** tıkla (ya da **Ctrl+Shift+A**). Sayfa sa
 
 ## Sekmeler
 
+- **Sekmeler pencerenin en üstünde** (Windows): ayrı bir başlık çubuğu yoktur; küçült, büyüt ve kapat
+  düğmeleri sekmelerle aynı satırdadır. Pencereyi sekmelerin yanındaki boş yerden tutup taşı; oraya çift
+  tıklamak ekranı kaplatır. (Linux ve macOS'ta sistemin başlık çubuğu durur.)
 - Sekmeye **sağ tıkla**: üstte küçük bir çubuk açılır: **Sabitle**, **Sessize al**, **Yenile**,
   **Çoğalt**, **Diğerlerini kapat**, **Kapat**.
 - **Sabitlenen sekmeler** en solda, sadece simgeyle durur; "Diğerlerini kapat" onlara dokunmaz

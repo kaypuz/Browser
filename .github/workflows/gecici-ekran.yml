@@ -1,0 +1,33 @@
+name: Geçici Windows ekran denemesi
+on:
+  push:
+    branches: ['claude/stoic-bohr-508q0c']
+permissions:
+  contents: read
+jobs:
+  ekran:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --locked
+      - shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          Add-Type 'using System;using System.Runtime.InteropServices;public class U{[StructLayout(LayoutKind.Sequential)]public struct R{public int L,T,Ri,B;}
+          [DllImport("user32.dll")]public static extern bool GetWindowRect(IntPtr h,out R r);[DllImport("user32.dll")]public static extern bool SetCursorPos(int x,int y);[DllImport("user32.dll")]public static extern void mouse_event(uint f,uint x,uint y,uint d,IntPtr e);[DllImport("user32.dll")]public static extern bool IsZoomed(IntPtr h);[DllImport("user32.dll")]public static extern bool IsIconic(IntPtr h);[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);
+          public static void Down(){mouse_event(2,0,0,0,IntPtr.Zero);} public static void Up(){mouse_event(4,0,0,0,IntPtr.Zero);} }'
+          function Shot($n){ $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; $g=[Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0,0,0,0,$i.Size); $m=New-Object IO.MemoryStream; $i.Save($m,[Drawing.Imaging.ImageFormat]::Jpeg); $s=[Convert]::ToBase64String($m.ToArray()); Write-Host "BASLA-$n"; for($k=0;$k -lt $s.Length;$k+=4000){Write-Host ("B64:"+$s.Substring($k,[Math]::Min(4000,$s.Length-$k)))}; Write-Host "BITTI-$n" }
+          $p=Start-Process target\debug\hafif.exe -PassThru; Start-Sleep 20; $p.Refresh(); $h=$p.MainWindowHandle
+          function Rect($t){ $r=New-Object U+R; [void][U]::GetWindowRect($h,[ref]$r); Write-Host "DURUM $t $($r.L),$($r.T),$($r.Ri),$($r.B) kapli=$([U]::IsZoomed($h)) kucuk=$([U]::IsIconic($h)) bitti=$($p.HasExited)"; $r }
+          function Click($x,$y){ [void][U]::SetCursorPos($x,$y); Start-Sleep -Milliseconds 400; [U]::Down(); Start-Sleep -Milliseconds 80; [U]::Up(); Start-Sleep 2 }
+          [void][U]::SetForegroundWindow($h); $r=(Rect 'acilis'); Shot 'acilis'
+          # taşıma
+          [void][U]::SetCursorPos($r.L+600,$r.T+20); Start-Sleep -Milliseconds 400; [U]::Down(); Start-Sleep -Milliseconds 500
+          foreach($d in 10,20,30,40){[void][U]::SetCursorPos($r.L+600+$d,$r.T+20+$d); Start-Sleep -Milliseconds 100}; [U]::Up(); Start-Sleep 2
+          $r=(Rect 'tasindi')
+          Click ($r.Ri-7-69) ($r.T+20); $r=(Rect 'buyutuldu'); Shot 'buyuk'
+          $w=[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Width
+          Click ($w-69) 20; $r=(Rect 'geri')
+          Click ($r.Ri-7-115) ($r.T+20); [void](Rect 'kuculdu'); [void][U]::ShowWindow($h,9); Start-Sleep 2; $r=(Rect 'dondu')
+          Click ($r.Ri-7-23) ($r.T+20); Start-Sleep 2; Write-Host "DURUM kapat bitti=$($p.HasExited)"

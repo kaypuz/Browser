@@ -36,7 +36,9 @@ use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
 
 /// Sekme çubuğu + araç çubuğu yüksekliği (mantıksal piksel). `ui/chrome.html` ile aynı olmalı.
-const CHROME_HEIGHT: f64 = 76.0;
+const CHROME_HEIGHT: f64 = 80.0;
+/// Pencerenin kendi başlık çubuğu yok; düğmeleri ve sürüklemeyi arayüz sağlar.
+const OWN_TITLE_BAR: bool = cfg!(windows);
 /// Yer imleri çubuğu açıksa arayüz bu kadar uzar.
 const BOOKMARKS_BAR_HEIGHT: f64 = 28.0;
 /// Hafif menüsünün genişliği; menü açıkken sayfa bu kadar sağa kayar. `ui/chrome.html` ile aynı olmalı.
@@ -165,6 +167,8 @@ pub enum UserEvent {
     HttpsUnavailable(String),
     /// "Varsayılan yap" bitti.
     DefaultBrowser(Result<Outcome, String>),
+    /// Arayüzdeki "Kapat" düğmesi; olay döngüsü (`main.rs`) işler.
+    Quit,
     /// Toplam RAM ölçüldü (bayt).
     MemoryMeasured(Option<u64>),
 }
@@ -286,6 +290,13 @@ enum ChromeCommand {
     ClearPasswords,
     /// Hafif'i varsayılan tarayıcı yapar.
     MakeDefault,
+    /// Sekme çubuğunun boş yerinden tutup pencereyi taşıma.
+    WindowDrag,
+    /// Pencerenin üst kenarından boyutlandırma (öbür kenarlar sistemindir).
+    WindowResizeTop,
+    WindowMinimize,
+    WindowMaximize,
+    WindowClose,
     CheckUpdate,
     DismissUpdate,
     OpenUpdate,
@@ -358,6 +369,8 @@ struct ChromeState<'a> {
     default_browser: Option<bool>,
     can_save_passwords: bool,
     can_show_memory: bool,
+    own_title_bar: bool,
+    maximized: bool,
 }
 
 #[derive(Serialize)]
@@ -466,6 +479,7 @@ pub struct Browser {
     panel: Option<Panel>,
     /// Sayfadaki bir video (ya da başka öğe) tam ekranda mı.
     fullscreen: bool,
+    maximized: bool,
     bookmarks: Bookmarks,
     history: History,
     history_dirty: bool,
@@ -590,6 +604,7 @@ impl Browser {
             views: HashMap::new(),
             panel: None,
             fullscreen: false,
+            maximized: false,
             bookmarks,
             history,
             history_dirty: false,
@@ -951,6 +966,15 @@ impl Browser {
         self.set_fullscreen(false);
     }
 
+    pub fn on_resize(&mut self) {
+        self.layout();
+        let maximized = self.host.window.is_maximized();
+        if maximized != self.maximized {
+            self.maximized = maximized;
+            self.render();
+        }
+    }
+
     pub fn layout(&self) {
         let size = self.host.logical_size();
         let _ = self
@@ -1099,6 +1123,7 @@ impl Browser {
                 self.is_default_browser = default_browser::is_default();
                 self.render();
             }
+            UserEvent::Quit => {} // `main.rs` işler
             UserEvent::MemoryMeasured(bytes) => self.on_memory_measured(bytes),
         }
     }
@@ -1295,6 +1320,23 @@ impl Browser {
                     let result = default_browser::make_default();
                     let _ = proxy.send_event(UserEvent::DefaultBrowser(result));
                 });
+            }
+            ChromeCommand::WindowDrag => {
+                let _ = self.host.window.drag_window();
+            }
+            ChromeCommand::WindowResizeTop => {
+                let _ = self
+                    .host
+                    .window
+                    .drag_resize_window(tao::window::ResizeDirection::North);
+            }
+            ChromeCommand::WindowMinimize => self.host.window.set_minimized(true),
+            ChromeCommand::WindowMaximize => {
+                let window = &self.host.window;
+                window.set_maximized(!window.is_maximized());
+            }
+            ChromeCommand::WindowClose => {
+                let _ = self.proxy.send_event(UserEvent::Quit);
             }
             ChromeCommand::CheckUpdate => self.check_update(true),
             ChromeCommand::DismissUpdate => {
@@ -2127,6 +2169,8 @@ impl Browser {
             default_browser: default_browser::SUPPORTED.then_some(self.is_default_browser),
             can_save_passwords: platform::CAN_SAVE_PASSWORDS,
             can_show_memory: memory::SUPPORTED,
+            own_title_bar: OWN_TITLE_BAR,
+            maximized: self.maximized,
         };
         if let Ok(json) = serde_json::to_string(&state) {
             let _ = self

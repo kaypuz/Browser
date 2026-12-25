@@ -27,15 +27,19 @@
   button { font: inherit; color: inherit; background: none; border: 0; cursor: default; }
   svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-  /* Sekme çubuğu: 36px */
-  #strip { height: 36px; display: flex; align-items: flex-end; gap: 2px; padding: 0 6px; background: var(--strip); }
-  #tabs { display: flex; flex: 0 1 auto; min-width: 0; gap: 2px; height: 30px; overflow: hidden; }
+  /* Sekme çubuğu: 40px. Windows'ta pencerenin en üstüdür; ayrı başlık çubuğu yoktur. */
+  #strip { height: 40px; display: flex; align-items: flex-end; gap: 2px; padding: 0 6px; background: var(--strip); }
+  #tabs { display: flex; flex: 0 1 auto; min-width: 0; gap: 2px; height: 34px; overflow: hidden; padding: 0 8px; margin: 0 -6px; }
   .tab {
     display: flex; align-items: center; gap: 6px; flex: 0 1 220px; width: 220px; min-width: 44px;
-    height: 30px; padding: 0 6px 0 10px; border-radius: 8px 8px 0 0; color: var(--muted);
+    height: 34px; padding: 0 6px 0 10px; border-radius: 10px 10px 0 0; color: var(--muted);
   }
   .tab:hover { background: var(--tab-hover); }
   .tab.active { background: var(--bar); color: var(--text); }
+  /* Öndeki sekme araç çubuğuna yuvarlak köşelerle bağlanır. */
+  .tab.active::before, .tab.active::after { content: ""; position: absolute; bottom: 0; width: 8px; height: 8px; pointer-events: none; }
+  .tab.active::before { left: -8px; background: radial-gradient(circle at 0 0, transparent 7.5px, var(--bar) 8px); }
+  .tab.active::after { right: -8px; background: radial-gradient(circle at 100% 0, transparent 7.5px, var(--bar) 8px); }
   .tab.asleep .title { opacity: .55; font-style: italic; }
   .tab .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .tab .state { width: 10px; height: 10px; flex: none; display: grid; place-items: center; }
@@ -52,10 +56,23 @@
   .tab.private .state { display: none; }
   .tab.private.loading .state { display: grid; }
   .tab.private.active { box-shadow: inset 0 2px 0 var(--private); }
-  #new-tab, #new-private { width: 28px; height: 28px; margin-bottom: 1px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+  #new-tab, #new-private { width: 28px; height: 28px; margin-bottom: 3px; border-radius: 50%; display: grid; place-items: center; flex: none; }
   #new-tab:hover, #new-private:hover { background: var(--tab-hover); }
   #new-private { color: var(--private); }
-  #drag { flex: 1; height: 100%; }
+  #drag { flex: 1 0 40px; height: 100%; }
+  /* Pencere düğmeleri: küçült, büyüt/geri al, kapat. */
+  #win-buttons { display: none; flex: none; align-self: stretch; margin-right: -6px; }
+  body.own-bar #win-buttons { display: flex; }
+  #win-buttons button { width: 46px; display: grid; place-items: center; padding: 0; }
+  #win-buttons button:hover { background: var(--field-border); }
+  #win-buttons #win-close:hover { background: #c42b1c; color: #fff; }
+  #win-buttons svg { width: 10px; height: 10px; stroke-width: 1; stroke-linecap: butt; stroke-linejoin: miter; }
+  #win-restore { display: none; }
+  body.maximized #win-restore { display: block; }
+  body.maximized #win-max { display: none; }
+  /* Pencerenin üst kenarı: buradan boyutlandırılır. */
+  #top-edge { display: none; position: fixed; top: 0; left: 0; right: 138px; height: 4px; z-index: 40; cursor: ns-resize; }
+  body.own-bar:not(.maximized) #top-edge { display: block; }
   @keyframes spin { to { transform: rotate(360deg); } }
   /* Sabit sekme: sadece simge. Ses düğmesi: çalan ya da susturulan sekmede görünür. */
   .tab.pinned { flex: 0 0 40px; width: 40px; min-width: 40px; padding: 0; justify-content: center; }
@@ -69,7 +86,7 @@
   .tab.drop-before { box-shadow: inset 2px 0 0 var(--accent); }
   .tab.dragging { opacity: .5; }
   /* Sekmeye sağ tıklayınca çıkan eylem çubuğu (araç çubuğunun üstünde durur). */
-  #tab-actions { display: none; position: fixed; top: 38px; z-index: 30; height: 34px; padding: 3px; gap: 2px; align-items: center;
+  #tab-actions { display: none; position: fixed; top: 42px; z-index: 30; height: 34px; padding: 3px; gap: 2px; align-items: center;
     background: var(--panel); border: 1px solid var(--field-border); border-radius: 10px; box-shadow: 0 4px 14px var(--shadow); }
   #tab-actions.show { display: flex; }
   #tab-actions button { height: 26px; padding: 0 10px; border-radius: 7px; display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 12.5px; }
@@ -131,7 +148,7 @@
   #dl-button.show { display: grid; }
 
   /* Adres önerileri: yazarken arayüz pencereyi kaplar, liste adres çubuğunun altında durur. */
-  #suggest { display: none; position: fixed; z-index: 25; top: 73px; left: 110px; right: 170px; padding: 6px;
+  #suggest { display: none; position: fixed; z-index: 25; top: 77px; left: 110px; right: 170px; padding: 6px;
     background: var(--panel); border: 1px solid var(--field-border); border-radius: 12px; box-shadow: 0 8px 28px var(--shadow); }
   body.suggesting #suggest { display: block; }
   body.suggesting #bookmarks, body.suggesting #findbar { visibility: hidden; }
@@ -350,7 +367,7 @@
   .no-match.show { display: block; }
 
   /* ---- Hafif menüsü (logoya tıklayınca): sayfa sağa kayar, menü solda durur ---- */
-  #menu-button { width: 30px; height: 30px; margin: 0 4px 1px 0; border-radius: 8px; display: grid; place-items: center; flex: none; }
+  #menu-button { width: 30px; height: 30px; margin: 0 4px 2px 0; border-radius: 8px; display: grid; place-items: center; flex: none; }
   #menu-button img { width: 20px; height: 20px; }
   #menu-button:hover, body.panel-menu #menu-button { background: var(--tab-hover); }
   #menu-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -422,7 +439,16 @@
       <svg viewBox="0 0 24 24"><use href="#i-mask"/></svg>
     </button>
     <div id="drag"></div>
+    <div id="win-buttons">
+      <button id="win-min" tabindex="-1" title="Küçült" aria-label="Küçült"><svg viewBox="0 0 10 10"><path d="M0 5.5h10"/></svg></button>
+      <button id="win-size" tabindex="-1" title="Ekranı kapla" aria-label="Ekranı kapla">
+        <svg viewBox="0 0 10 10" id="win-max"><path d="M.5.5h9v9h-9z"/></svg>
+        <svg viewBox="0 0 10 10" id="win-restore"><path d="M.5 2.5h7v7h-7zM2.5 2.5v-2h7v7h-2"/></svg>
+      </button>
+      <button id="win-close" tabindex="-1" title="Kapat" aria-label="Kapat"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10"/></svg></button>
+    </div>
   </div>
+  <div id="top-edge"></div>
 
   <div id="toolbar">
     <button class="icon" id="back" title="Geri (Alt+Sol)" aria-label="Geri"><svg viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></button>
@@ -906,6 +932,9 @@
     $('update-version').textContent = upd ? `Hafif ${upd}` : '';
     const zoom = tab && tab.zoom ? tab.zoom : 100;
     showMemory();
+    document.body.classList.toggle('own-bar', !!state.own_title_bar);
+    document.body.classList.toggle('maximized', !!state.maximized);
+    $('win-size').title = state.maximized ? 'Önceki boyut' : 'Ekranı kapla';
     document.body.classList.toggle('zoomed', zoom !== 100);
     $('zoom-pill').textContent = '%' + zoom;
     $('m-zoom-val').textContent = '%' + zoom;
@@ -1526,7 +1555,20 @@
 
   $('new-tab').addEventListener('click', () => send('new-tab'));
   $('new-private').addEventListener('click', () => send('new-private-tab'));
-  $('drag').addEventListener('dblclick', () => send('new-tab'));
+  $('drag').addEventListener('dblclick', () => { if (!state.own_title_bar) send('new-tab'); });
+  // Pencereyi sekme çubuğunun boş yerinden taşıma; çift tıklama ekranı kaplatır.
+  $('strip').addEventListener('mousedown', (e) => {
+    if (!state.own_title_bar || e.button !== 0 || (e.target !== $('strip') && e.target !== $('drag'))) return;
+    e.preventDefault();
+    address.blur();
+    send(e.detail === 2 ? 'window-maximize' : 'window-drag');
+  });
+  $('top-edge').addEventListener('mousedown', (e) => {
+    if (e.button === 0) { e.preventDefault(); send('window-resize-top'); }
+  });
+  $('win-min').addEventListener('click', () => send('window-minimize'));
+  $('win-size').addEventListener('click', () => send('window-maximize'));
+  $('win-close').addEventListener('click', () => send('window-close'));
   $('back').addEventListener('click', () => send('back'));
   $('forward').addEventListener('click', () => send('forward'));
   $('reload').addEventListener('click', () => send(activeTab()?.loading ? 'stop' : 'reload'));
