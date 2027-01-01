@@ -26,13 +26,25 @@ pub struct Scene {
 #[cfg_attr(not(windows), allow(dead_code))]
 type Rect = (i32, i32, i32, i32);
 
-/// `outer`, `inner`i kaplıyor mu? `slack`: görünmez pencere kenarları için pay.
+/// `outer`, `inner`i kaplıyor mu?
 #[cfg_attr(not(windows), allow(dead_code))]
-fn covers(outer: Rect, inner: Rect, slack: i32) -> bool {
-    outer.0 <= inner.0 + slack
-        && outer.1 <= inner.1 + slack
-        && outer.2 >= inner.2 - slack
-        && outer.3 >= inner.3 - slack
+fn covers(outer: Rect, inner: Rect) -> bool {
+    outer.0 <= inner.0 && outer.1 <= inner.1 && outer.2 >= inner.2 && outer.3 >= inner.3
+}
+
+/// `inner`in `outer` dışında kalan parçaları (16 pikselden ince olanlar sayılmaz).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn outside(outer: Rect, inner: Rect) -> Vec<Rect> {
+    let (l, t, r, b) = inner;
+    [
+        (l, t, outer.0.min(r), b),
+        (outer.2.max(l), t, r, b),
+        (l, t, r, outer.1.min(b)),
+        (l, outer.3.max(t), r, b),
+    ]
+    .into_iter()
+    .filter(|p| p.2 - p.0 > 16 && p.3 - p.1 > 16)
+    .collect()
 }
 
 #[cfg(windows)]
@@ -40,14 +52,15 @@ pub use imp::{Throttle, look, watch};
 
 #[cfg(windows)]
 mod imp {
-    use super::{Rect, Scene, covers};
+    use super::{Rect, Scene, covers, outside};
     use crate::memory;
     use std::collections::HashMap;
     use std::sync::OnceLock;
     use tao::window::Window;
     use windows::Win32::Foundation::{CloseHandle, HWND, RECT};
     use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO,
+        MonitorFromRect, MonitorFromWindow,
     };
     use windows::Win32::System::Threading::{
         ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, GetPriorityClass,
@@ -83,6 +96,17 @@ mod imp {
             .then_some((r.left, r.top, r.right, r.bottom))
     }
 
+    /// Hiçbir ekrana denk gelmeyen parça (ekran dışına taşan kenar) zaten görünmez.
+    fn on_a_monitor((left, top, right, bottom): Rect) -> bool {
+        let rect = RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        !unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONULL) }.is_invalid()
+    }
+
     /// Masaüstü, Alt+Tab, Başlat menüsü gibi ekranı kaplayan sistem pencereleri oyun değildir.
     fn is_shell(hwnd: HWND) -> bool {
         let mut buffer = [0u16; 128];
@@ -113,7 +137,7 @@ mod imp {
             }
         }
         let rect = window_rect(hwnd)?;
-        covers(rect, monitor_rect(hwnd)?, 0).then_some(rect)
+        covers(rect, monitor_rect(hwnd)?).then_some(rect)
     }
 
     pub fn look(window: &Window) -> Scene {
@@ -136,7 +160,7 @@ mod imp {
             covered: !minimized
                 && game
                     .zip(window_rect(own))
-                    .is_some_and(|(game, own)| covers(game, own, 16)),
+                    .is_some_and(|(game, own)| !outside(game, own).into_iter().any(on_a_monitor)),
         }
     }
 
@@ -283,14 +307,21 @@ pub fn watch(_on_change: impl Fn() + Send + Sync + 'static) {}
 
 #[cfg(test)]
 mod tests {
-    use super::covers;
+    use super::{covers, outside};
 
     #[test]
     fn a_game_covers_only_its_own_screen() {
         let game = (0, 0, 1920, 1080);
-        assert!(covers(game, (-8, -8, 1928, 1040), 16)); // büyütülmüş Hafif
-        assert!(covers(game, (100, 100, 900, 700), 16));
-        assert!(!covers(game, (1920, 0, 3840, 1080), 16)); // ikinci ekranda
-        assert!(!covers(game, (1500, 100, 2300, 700), 16)); // iki ekrana yayılmış
+        assert!(covers(game, game));
+        assert!(!covers(game, (1920, 0, 3840, 1080)));
+        // Büyütülmüş ya da aynı ekrandaki Hafif: dışarıda kalan parça yok.
+        assert!(outside(game, (-8, -8, 1928, 1040)).is_empty());
+        assert!(outside(game, (100, 100, 900, 700)).is_empty());
+        // İkinci ekranda ya da iki ekrana yayılmış.
+        assert!(!outside(game, (1920, 0, 3840, 1080)).is_empty());
+        assert_eq!(
+            outside(game, (1500, 100, 2300, 700)),
+            [(1920, 100, 2300, 700)]
+        );
     }
 }
