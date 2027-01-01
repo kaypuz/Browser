@@ -180,7 +180,7 @@ mod imp {
     pub struct Throttle {
         /// (önceliği düşürüldü, verimlilik modunda)
         state: (bool, bool),
-        /// Değiştirilen süreçlerin eski öncelikleri.
+        /// Oyun başladığında süreçlerin öncelikleri.
         saved: HashMap<u32, u32>,
     }
 
@@ -209,13 +209,14 @@ mod imp {
                     return;
                 };
                 let class = GetPriorityClass(process);
+                let lowered = BELOW_NORMAL_PRIORITY_CLASS;
                 if low {
+                    self.saved.entry(pid).or_insert(class);
                     // Motorun zaten kıstığı süreçlere dokunulmaz.
                     if class == NORMAL_PRIORITY_CLASS.0 || class == ABOVE_NORMAL_PRIORITY_CLASS.0 {
-                        self.saved.insert(pid, class);
-                        let _ = SetPriorityClass(process, BELOW_NORMAL_PRIORITY_CLASS);
+                        let _ = SetPriorityClass(process, lowered);
                     }
-                } else if class == BELOW_NORMAL_PRIORITY_CLASS.0 {
+                } else if class == lowered.0 {
                     // Oyun sırasında başlayan süreçler düşük önceliği miras alır.
                     let old = self.saved.get(&pid).copied();
                     let old = old.map_or(NORMAL_PRIORITY_CLASS, PROCESS_CREATION_FLAGS);
