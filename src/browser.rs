@@ -16,6 +16,7 @@ use crate::blocker::AdBlocker;
 use crate::config::{self, Paths, SEARCH_ENGINES, Session, Settings, Theme};
 use crate::default_browser::{self, Outcome};
 use crate::downloads::{self, Downloads};
+use crate::game;
 use crate::import;
 use crate::launch::Launch;
 use crate::library::{self, Bookmark, Bookmarks, History};
@@ -55,6 +56,12 @@ const MAX_FIND: usize = 500;
 const MAX_ICON_URL: usize = 2048;
 /// RAM göstergesinin yenilenme aralığı.
 const MEMORY_EVERY: Duration = Duration::from_secs(5);
+/// Hafif önde değilken RAM göstergesi daha seyrek ölçülür.
+const MEMORY_EVERY_IN_BACKGROUND: Duration = Duration::from_secs(60);
+/// Hafif önde değilken tam ekran oyun var mı diye bakma aralığı.
+const LOOK_EVERY: Duration = Duration::from_secs(2);
+/// Tam ekran bu kadar sürerse oyun sayılır (Alt+Tab gibi kısa geçişler sayılmaz).
+const GAME_AFTER: Duration = Duration::from_millis(1500);
 const TICK_EVERY: Duration = Duration::from_secs(30);
 /// Reklam listesi indirilemezse bu süre geçmeden yeniden denenmez.
 const AD_LIST_RETRY: Duration = Duration::from_secs(60 * 60);
@@ -169,6 +176,8 @@ pub enum UserEvent {
     DefaultBrowser(Result<Outcome, String>),
     /// Arayüzdeki "Kapat" düğmesi; olay döngüsü (`main.rs`) işler.
     Quit,
+    /// Öndeki pencere değişti (Windows).
+    ForegroundChanged,
     /// Toplam RAM ölçüldü (bayt).
     MemoryMeasured(Option<u64>),
 }
@@ -369,6 +378,7 @@ struct ChromeState<'a> {
     default_browser: Option<bool>,
     can_save_passwords: bool,
     can_show_memory: bool,
+    can_game_mode: bool,
     own_title_bar: bool,
     maximized: bool,
 }
@@ -482,6 +492,13 @@ pub struct Browser {
     /// Sayfadaki bir video (ya da başka öğe) tam ekranda mı.
     fullscreen: bool,
     maximized: bool,
+    scene: game::Scene,
+    next_look: Instant,
+    /// Tam ekran program ilk ne zaman görüldü.
+    game_since: Option<Instant>,
+    /// Hafif görünmüyor: hiçbir webview çizim yapmaz.
+    resting: bool,
+    throttle: game::Throttle,
     bookmarks: Bookmarks,
     history: History,
     history_dirty: bool,
@@ -607,6 +624,14 @@ impl Browser {
             panel: None,
             fullscreen: false,
             maximized: false,
+            scene: game::Scene {
+                front: true,
+                ..game::Scene::default()
+            },
+            next_look: Instant::now() + LOOK_EVERY,
+            game_since: None,
+            resting: false,
+            throttle: game::Throttle::default(),
             bookmarks,
             history,
             history_dirty: false,
@@ -634,6 +659,14 @@ impl Browser {
         browser.restore_or_start();
         browser.check_update_if_older(update::FRESH_FOR);
         default_browser::refresh();
+        {
+            let proxy = Mutex::new(browser.proxy.clone());
+            game::watch(move || {
+                if let Ok(proxy) = proxy.lock() {
+                    let _ = proxy.send_event(UserEvent::ForegroundChanged);
+                }
+            });
+        }
         Ok(browser)
     }
 
@@ -819,10 +852,49 @@ impl Browser {
     }
 
     pub fn next_tick(&self) -> Instant {
-        if self.shows_memory() {
-            self.next_tick.min(self.next_memory)
-        } else {
-            self.next_tick
+        let mut next = self.next_tick;
+        if self.shows_memory() && !self.scene.game {
+            next = next.min(self.next_memory);
+        }
+        if self.watches_games() && !self.scene.front {
+            next = next.min(self.next_look);
+        }
+        next
+    }
+
+    fn watches_games(&self) -> bool {
+        game::SUPPORTED && self.settings.game_mode
+    }
+
+    /// Oyun başladı mı, bitti mi, Hafif görünüyor mu? Değiştiyse çizimi ve önceliği ayarlar.
+    fn look_around(&mut self) {
+        if !game::SUPPORTED {
+            return;
+        }
+        let now = Instant::now();
+        self.next_look = now + LOOK_EVERY;
+        self.scene = game::look(&self.host.window);
+        self.game_since =
+            (self.settings.game_mode && self.scene.game).then(|| self.game_since.unwrap_or(now));
+        let playing = self
+            .game_since
+            .is_some_and(|since| now.duration_since(since) >= GAME_AFTER);
+        let resting = self.scene.minimized || (playing && self.scene.covered);
+        self.throttle.set(playing, playing && resting);
+        self.set_resting(resting);
+    }
+
+    fn set_resting(&mut self, resting: bool) {
+        if self.resting == resting {
+            return;
+        }
+        self.resting = resting;
+        let _ = self.chrome.set_visible(!resting && !self.fullscreen);
+        if let Some(view) = self.tabs.active().and_then(|id| self.views.get(&id)) {
+            let _ = view.set_visible(self.content_visible());
+        }
+        if !resting {
+            self.next_memory = Instant::now();
         }
     }
 
@@ -835,8 +907,13 @@ impl Browser {
         if !self.shows_memory() || now < self.next_memory {
             return;
         }
-        self.next_memory = now + MEMORY_EVERY;
-        if self.measuring || self.host.window.is_minimized() {
+        self.next_memory = now
+            + if self.scene.front {
+                MEMORY_EVERY
+            } else {
+                MEMORY_EVERY_IN_BACKGROUND
+            };
+        if self.measuring || self.resting || self.scene.game {
             return;
         }
         self.measuring = true;
@@ -857,6 +934,7 @@ impl Browser {
 
     /// Pencere öne geldi: kullanıcı Windows ayarlarından dönmüş olabilir.
     pub fn on_focus(&mut self) {
+        self.look_around();
         if self.panel == Some(Panel::Settings) {
             let now = default_browser::is_default();
             if now != self.is_default_browser {
@@ -868,6 +946,9 @@ impl Browser {
 
     pub fn tick(&mut self) {
         let now = Instant::now();
+        if self.watches_games() && !self.scene.front && now >= self.next_look {
+            self.look_around();
+        }
         self.measure_memory(now);
         if now < self.next_tick {
             return;
@@ -885,6 +966,9 @@ impl Browser {
         }
         if self.session_dirty {
             self.save_session();
+        }
+        if self.scene.game {
+            return; // indirme ve denetimler oyundan sonraya kalır
         }
         self.check_update_if_older(update::CHECK_EVERY);
         // "Daha sonra" süresi dolunca bant geri gelir; sayfa ona yer açsın.
@@ -943,7 +1027,7 @@ impl Browser {
 
     /// Sayfa görünür mü: tam sayfa paneller (ayarlar, geçmiş…) sayfayı gizler, menü gizlemez.
     fn content_visible(&self) -> bool {
-        matches!(self.panel, None | Some(Panel::Menu)) && !self.suggesting
+        matches!(self.panel, None | Some(Panel::Menu)) && !self.suggesting && !self.resting
     }
 
     /// Sayfa bir öğeyi (çoğunlukla videoyu) tam ekrana aldığında ya da çıktığında:
@@ -958,7 +1042,7 @@ impl Browser {
         self.host
             .window
             .set_fullscreen(on.then_some(tao::window::Fullscreen::Borderless(None)));
-        let _ = self.chrome.set_visible(!on);
+        let _ = self.chrome.set_visible(!on && !self.resting);
         self.layout();
         if let Some(view) = self.tabs.active().and_then(|id| self.views.get(&id)) {
             let _ = view.focus();
@@ -977,6 +1061,7 @@ impl Browser {
     }
 
     pub fn on_resize(&mut self) {
+        self.look_around(); // küçültme ve geri açma da buradan gelir
         self.layout();
         let maximized = self.host.window.is_maximized();
         if maximized != self.maximized {
@@ -1134,6 +1219,7 @@ impl Browser {
                 self.render();
             }
             UserEvent::Quit => {} // `main.rs` işler
+            UserEvent::ForegroundChanged => self.look_around(),
             UserEvent::MemoryMeasured(bytes) => self.on_memory_measured(bytes),
         }
     }
@@ -1185,6 +1271,7 @@ impl Browser {
                     self.check_update_if_older(update::FRESH_FOR);
                 }
                 self.guard().enabled = self.settings.https_only;
+                self.look_around();
                 if previous.save_passwords != self.settings.save_passwords {
                     let on = self.settings.save_passwords;
                     platform::set_password_saving(&self.chrome, on);
@@ -2181,6 +2268,7 @@ impl Browser {
             default_browser: default_browser::SUPPORTED.then_some(self.is_default_browser),
             can_save_passwords: platform::CAN_SAVE_PASSWORDS,
             can_show_memory: memory::SUPPORTED,
+            can_game_mode: game::SUPPORTED,
             own_title_bar: OWN_TITLE_BAR,
             maximized: self.maximized,
         };

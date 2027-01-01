@@ -58,6 +58,8 @@ pub struct Settings {
     pub save_passwords: bool,
     /// Araç çubuğunda toplam RAM kullanımını göster.
     pub show_memory: bool,
+    /// Tam ekran bir oyun öndeyken çizimi durdur ve önceliği düşür (Windows).
+    pub game_mode: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +91,7 @@ impl Default for Settings {
             check_updates: true,
             save_passwords: true,
             show_memory: true,
+            game_mode: true,
         }
     }
 }

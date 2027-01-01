@@ -182,8 +182,12 @@ Hafif zaten açıksa sekme açık pencerede açılır; ikinci bir pencere açıl
   tamamen kapatılır; sadece adresi ve başlığı saklanır. Uyuyan sekme "z" işaretiyle soluk görünür ve
   tıklayınca kaldığı adresten yeniden yüklenir.
 - **Hepsini şimdi uyut:** Araç çubuğundaki "Zz" düğmesi, öndeki dışındaki tüm sekmeleri anında uyutur.
+- **Oyun modu** (Windows, varsayılan açık): tam ekran bir oyun öndeyken, Hafif'in üstü kapanıyorsa sayfa
+  çizimi tamamen durur ve süreçleri işlemcide oyundan sonra gelir. Hafif ikinci ekrandaysa görünmeye devam
+  eder, sadece önceliği düşer. Ses ve indirmeler sürer; oyundan çıkınca her şey kendiliğinden geri gelir.
+  Hafif küçültülünce de çizim durur.
 - **RAM göstergesi:** Araç çubuğu, Hafif'in bütün süreçleriyle birlikte kullandığı toplam RAM'i gösterir
-  (5 saniyede bir yenilenir; Ayarlar → Performans'tan kapatılabilir). macOS'ta gösterilmez: orada motorun
+  (öndeyken 5 saniyede, arkadayken dakikada bir yenilenir; Ayarlar → Performans'tan kapatılabilir). macOS'ta gösterilmez: orada motorun
   süreçleri ayırt edilemiyor.
 - **Uyuyarak geri gelen oturum:** Tarayıcıyı kapatıp açınca sekmeler geri gelir ama sadece öndeki yüklenir.
 - **Ekran kartı hızlandırmasını kapatma:** VRAM kullanımını neredeyse sıfıra indirir. Karşılığında
@@ -282,6 +286,7 @@ src/
   security.rs    "her zaman HTTPS" kuralı, site izinleri, site verilerini silme (test edilir)
   launch.rs      komut satırı, tek pencere, Windows görev çubuğu menüsü (test edilir)
   default_browser.rs  varsayılan tarayıcı yapma (test edilir)
+  game.rs        oyun modu: oyun öndeyken çizimi durdurma, önceliği düşürme (test edilir)
   memory.rs      RAM göstergesi için ölçüm (test edilir)
   update.rs      güncelleme denetimi (test edilir)
   import.rs      Chrome / Edge / Brave yer imlerini okuma (test edilir)

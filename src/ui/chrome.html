@@ -685,6 +685,10 @@
             <div><div class="t">Ekran kartı hızlandırması</div><div class="d">Kapatınca VRAM neredeyse sıfıra iner · yeniden başlatınca geçerli</div></div>
             <input type="checkbox" class="switch" id="s-gpu" aria-label="Ekran kartı hızlandırması">
           </div>
+          <div class="opt" id="opt-game" data-keys="oyun modu fps drop takılma tam ekran">
+            <div><div class="t">Oyun modu</div><div class="d">Tam ekran bir oyun açıkken Hafif çizimi durdurur ve işlemciyi oyuna bırakır; müzik ve indirmeler sürer</div></div>
+            <input type="checkbox" class="switch" id="s-game" aria-label="Oyun modu">
+          </div>
           <div class="opt" id="opt-ram" data-keys="ram bellek gösterge araç çubuğu">
             <div><div class="t">RAM göstergesi</div><div class="d">Araç çubuğunda Hafif'in toplam RAM kullanımını gösterir</div></div>
             <input type="checkbox" class="switch" id="s-ram" aria-label="RAM göstergesi">
@@ -1315,6 +1319,8 @@
     $('s-passwords').checked = s.save_passwords !== false;
     $('s-ram').checked = s.show_memory !== false;
     for (const el of document.querySelectorAll('.opt.pw')) el.style.display = state.can_save_passwords ? '' : 'none';
+    $('s-game').checked = s.game_mode !== false;
+    $('opt-game').style.display = state.can_game_mode ? '' : 'none';
     $('opt-ram').style.display = state.can_show_memory ? '' : 'none';
     $('opt-default').style.display = state.default_browser == null ? 'none' : '';
     $('default-info').textContent = state.default_browser
@@ -1355,6 +1361,7 @@
         clear_on_exit: $('s-clearexit').checked,
         save_passwords: $('s-passwords').checked,
         show_memory: $('s-ram').checked,
+        game_mode: $('s-game').checked,
         permissions: Object.fromEntries([...document.querySelectorAll('select.perm')].map((sel) => [sel.dataset.perm, sel.value])),
       },
     });
@@ -1745,7 +1752,7 @@
       ? 'Bağlantı güvenli: bu siteyle aranda giden bilgiler şifrelenir.'
       : 'Bu site güvenli değil: bağlantı şifrelenmiyor. Şifre ya da kart bilgisi girme.');
   });
-  for (const id of ['s-engine', 's-restore', 's-lowmem', 's-gpu', 's-adblock', 's-forcedark', 's-bmbar', 's-history', 's-sleep', 's-https', 's-clearexit', 's-updates', 's-passwords', 's-ram']) {
+  for (const id of ['s-engine', 's-restore', 's-lowmem', 's-gpu', 's-adblock', 's-forcedark', 's-bmbar', 's-history', 's-sleep', 's-https', 's-clearexit', 's-updates', 's-passwords', 's-ram', 's-game']) {
     $(id).addEventListener('change', saveSettings);
   }
   $('s-sleep').addEventListener('input', () => { $('sleep-val').textContent = sleepText(SLEEP_STEPS[Number($('s-sleep').value)]); });

@@ -8,6 +8,7 @@ mod browser;
 mod config;
 mod default_browser;
 mod downloads;
+mod game;
 mod import;
 mod launch;
 mod library;

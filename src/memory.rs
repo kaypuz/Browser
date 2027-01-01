@@ -10,12 +10,13 @@ pub const SUPPORTED: bool = cfg!(any(windows, target_os = "linux"));
 
 /// Toplam bellek, bayt. Ölçülemezse `None`.
 pub fn measure() -> Option<u64> {
-    let all = processes();
-    let total: u64 = tree(std::process::id(), &all)
-        .into_iter()
-        .filter_map(process_bytes)
-        .sum();
+    let total: u64 = own_processes().into_iter().filter_map(process_bytes).sum();
     (total > 0).then_some(total)
+}
+
+/// Hafif'in kendisi ve açtığı bütün motor süreçleri.
+pub fn own_processes() -> Vec<u32> {
+    tree(std::process::id(), &processes())
 }
 
 /// `root` ve ondan türeyen bütün süreçler. `all`: (süreç, onu başlatan süreç).
